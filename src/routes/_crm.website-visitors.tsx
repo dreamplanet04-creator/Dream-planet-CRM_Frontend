@@ -1,0 +1,7 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { WebsiteVisitorsPage, moduleHead } from "@/components/crm/module-pages";
+
+export const Route = createFileRoute("/_crm/website-visitors")({
+  head: () => moduleHead("Website Visitors & Users", "Demo website analytics."),
+  component: WebsiteVisitorsPage,
+});
