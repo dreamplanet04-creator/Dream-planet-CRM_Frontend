@@ -245,11 +245,6 @@ function Dashboard() {
               <span className="flex-1">Create a package</span>
               <ArrowRight className="size-4 text-muted-foreground" />
             </Link>
-            <Link to="/website-content/$page" params={{ page: "home" }} className="flex items-center gap-3 rounded-lg border border-border px-3 py-2.5 text-sm font-medium transition hover:border-primary/50 hover:bg-accent/50">
-              <Sparkles className="size-4 text-primary" />
-              <span className="flex-1">Edit the home page</span>
-              <ArrowRight className="size-4 text-muted-foreground" />
-            </Link>
           </div>
         </Panel>
 

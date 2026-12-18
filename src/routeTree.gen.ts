@@ -17,7 +17,6 @@ import { Route as CrmDashboardRouteImport } from './routes/_crm.dashboard'
 import { Route as CrmDepartureCitiesRouteImport } from './routes/_crm.departure-cities'
 import { Route as CrmDestinationsRouteImport } from './routes/_crm.destinations'
 import { Route as CrmEnquiriesRouteImport } from './routes/_crm.enquiries'
-import { Route as CrmExperiencesRouteImport } from './routes/_crm.experiences'
 import { Route as CrmFormSettingsRouteImport } from './routes/_crm.form-settings'
 import { Route as CrmMediaRouteImport } from './routes/_crm.media'
 import { Route as CrmPackagesRouteImport } from './routes/_crm.packages'
@@ -26,10 +25,8 @@ import { Route as CrmReportsRouteImport } from './routes/_crm.reports'
 import { Route as CrmReviewsRouteImport } from './routes/_crm.reviews'
 import { Route as CrmSalesRouteImport } from './routes/_crm.sales'
 import { Route as CrmSettingsRouteImport } from './routes/_crm.settings'
-import { Route as CrmWebsiteContentRouteImport } from './routes/_crm.website-content'
 import { Route as CrmWebsiteVisitorsRouteImport } from './routes/_crm.website-visitors'
 import { Route as CrmPackagesIdRouteImport } from './routes/_crm.packages.$id'
-import { Route as CrmWebsiteContentPageRouteImport } from './routes/_crm.website-content.$page'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -68,11 +65,6 @@ const CrmDestinationsRoute = CrmDestinationsRouteImport.update({
 const CrmEnquiriesRoute = CrmEnquiriesRouteImport.update({
   id: '/enquiries',
   path: '/enquiries',
-  getParentRoute: () => CrmRoute,
-} as any)
-const CrmExperiencesRoute = CrmExperiencesRouteImport.update({
-  id: '/experiences',
-  path: '/experiences',
   getParentRoute: () => CrmRoute,
 } as any)
 const CrmFormSettingsRoute = CrmFormSettingsRouteImport.update({
@@ -115,11 +107,6 @@ const CrmSettingsRoute = CrmSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => CrmRoute,
 } as any)
-const CrmWebsiteContentRoute = CrmWebsiteContentRouteImport.update({
-  id: '/website-content',
-  path: '/website-content',
-  getParentRoute: () => CrmRoute,
-} as any)
 const CrmWebsiteVisitorsRoute = CrmWebsiteVisitorsRouteImport.update({
   id: '/website-visitors',
   path: '/website-visitors',
@@ -130,11 +117,6 @@ const CrmPackagesIdRoute = CrmPackagesIdRouteImport.update({
   path: '/$id',
   getParentRoute: () => CrmPackagesRoute,
 } as any)
-const CrmWebsiteContentPageRoute = CrmWebsiteContentPageRouteImport.update({
-  id: '/$page',
-  path: '/$page',
-  getParentRoute: () => CrmWebsiteContentRoute,
-} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -144,7 +126,6 @@ export interface FileRoutesByFullPath {
   '/departure-cities': typeof CrmDepartureCitiesRoute
   '/destinations': typeof CrmDestinationsRoute
   '/enquiries': typeof CrmEnquiriesRoute
-  '/experiences': typeof CrmExperiencesRoute
   '/form-settings': typeof CrmFormSettingsRoute
   '/media': typeof CrmMediaRoute
   '/packages': typeof CrmPackagesRouteWithChildren
@@ -153,10 +134,8 @@ export interface FileRoutesByFullPath {
   '/reviews': typeof CrmReviewsRoute
   '/sales': typeof CrmSalesRoute
   '/settings': typeof CrmSettingsRoute
-  '/website-content': typeof CrmWebsiteContentRouteWithChildren
   '/website-visitors': typeof CrmWebsiteVisitorsRoute
   '/packages/$id': typeof CrmPackagesIdRoute
-  '/website-content/$page': typeof CrmWebsiteContentPageRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -166,7 +145,6 @@ export interface FileRoutesByTo {
   '/departure-cities': typeof CrmDepartureCitiesRoute
   '/destinations': typeof CrmDestinationsRoute
   '/enquiries': typeof CrmEnquiriesRoute
-  '/experiences': typeof CrmExperiencesRoute
   '/form-settings': typeof CrmFormSettingsRoute
   '/media': typeof CrmMediaRoute
   '/packages': typeof CrmPackagesRouteWithChildren
@@ -175,10 +153,8 @@ export interface FileRoutesByTo {
   '/reviews': typeof CrmReviewsRoute
   '/sales': typeof CrmSalesRoute
   '/settings': typeof CrmSettingsRoute
-  '/website-content': typeof CrmWebsiteContentRouteWithChildren
   '/website-visitors': typeof CrmWebsiteVisitorsRoute
   '/packages/$id': typeof CrmPackagesIdRoute
-  '/website-content/$page': typeof CrmWebsiteContentPageRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -190,7 +166,6 @@ export interface FileRoutesById {
   '/_crm/departure-cities': typeof CrmDepartureCitiesRoute
   '/_crm/destinations': typeof CrmDestinationsRoute
   '/_crm/enquiries': typeof CrmEnquiriesRoute
-  '/_crm/experiences': typeof CrmExperiencesRoute
   '/_crm/form-settings': typeof CrmFormSettingsRoute
   '/_crm/media': typeof CrmMediaRoute
   '/_crm/packages': typeof CrmPackagesRouteWithChildren
@@ -199,10 +174,8 @@ export interface FileRoutesById {
   '/_crm/reviews': typeof CrmReviewsRoute
   '/_crm/sales': typeof CrmSalesRoute
   '/_crm/settings': typeof CrmSettingsRoute
-  '/_crm/website-content': typeof CrmWebsiteContentRouteWithChildren
   '/_crm/website-visitors': typeof CrmWebsiteVisitorsRoute
   '/_crm/packages/$id': typeof CrmPackagesIdRoute
-  '/_crm/website-content/$page': typeof CrmWebsiteContentPageRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -214,7 +187,6 @@ export interface FileRouteTypes {
     | '/departure-cities'
     | '/destinations'
     | '/enquiries'
-    | '/experiences'
     | '/form-settings'
     | '/media'
     | '/packages'
@@ -223,10 +195,8 @@ export interface FileRouteTypes {
     | '/reviews'
     | '/sales'
     | '/settings'
-    | '/website-content'
     | '/website-visitors'
     | '/packages/$id'
-    | '/website-content/$page'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -236,7 +206,6 @@ export interface FileRouteTypes {
     | '/departure-cities'
     | '/destinations'
     | '/enquiries'
-    | '/experiences'
     | '/form-settings'
     | '/media'
     | '/packages'
@@ -245,10 +214,8 @@ export interface FileRouteTypes {
     | '/reviews'
     | '/sales'
     | '/settings'
-    | '/website-content'
     | '/website-visitors'
     | '/packages/$id'
-    | '/website-content/$page'
   id:
     | '__root__'
     | '/'
@@ -259,7 +226,6 @@ export interface FileRouteTypes {
     | '/_crm/departure-cities'
     | '/_crm/destinations'
     | '/_crm/enquiries'
-    | '/_crm/experiences'
     | '/_crm/form-settings'
     | '/_crm/media'
     | '/_crm/packages'
@@ -268,10 +234,8 @@ export interface FileRouteTypes {
     | '/_crm/reviews'
     | '/_crm/sales'
     | '/_crm/settings'
-    | '/_crm/website-content'
     | '/_crm/website-visitors'
     | '/_crm/packages/$id'
-    | '/_crm/website-content/$page'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -338,13 +302,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CrmEnquiriesRouteImport
       parentRoute: typeof CrmRoute
     }
-    '/_crm/experiences': {
-      id: '/_crm/experiences'
-      path: '/experiences'
-      fullPath: '/experiences'
-      preLoaderRoute: typeof CrmExperiencesRouteImport
-      parentRoute: typeof CrmRoute
-    }
     '/_crm/form-settings': {
       id: '/_crm/form-settings'
       path: '/form-settings'
@@ -401,13 +358,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CrmSettingsRouteImport
       parentRoute: typeof CrmRoute
     }
-    '/_crm/website-content': {
-      id: '/_crm/website-content'
-      path: '/website-content'
-      fullPath: '/website-content'
-      preLoaderRoute: typeof CrmWebsiteContentRouteImport
-      parentRoute: typeof CrmRoute
-    }
     '/_crm/website-visitors': {
       id: '/_crm/website-visitors'
       path: '/website-visitors'
@@ -421,13 +371,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/packages/$id'
       preLoaderRoute: typeof CrmPackagesIdRouteImport
       parentRoute: typeof CrmPackagesRoute
-    }
-    '/_crm/website-content/$page': {
-      id: '/_crm/website-content/$page'
-      path: '/$page'
-      fullPath: '/website-content/$page'
-      preLoaderRoute: typeof CrmWebsiteContentPageRouteImport
-      parentRoute: typeof CrmWebsiteContentRoute
     }
   }
 }
@@ -444,24 +387,12 @@ const CrmPackagesRouteWithChildren = CrmPackagesRoute._addFileChildren(
   CrmPackagesRouteChildren,
 )
 
-interface CrmWebsiteContentRouteChildren {
-  CrmWebsiteContentPageRoute: typeof CrmWebsiteContentPageRoute
-}
-
-const CrmWebsiteContentRouteChildren: CrmWebsiteContentRouteChildren = {
-  CrmWebsiteContentPageRoute: CrmWebsiteContentPageRoute,
-}
-
-const CrmWebsiteContentRouteWithChildren =
-  CrmWebsiteContentRoute._addFileChildren(CrmWebsiteContentRouteChildren)
-
 interface CrmRouteChildren {
   CrmConfirmedClientsRoute: typeof CrmConfirmedClientsRoute
   CrmDashboardRoute: typeof CrmDashboardRoute
   CrmDepartureCitiesRoute: typeof CrmDepartureCitiesRoute
   CrmDestinationsRoute: typeof CrmDestinationsRoute
   CrmEnquiriesRoute: typeof CrmEnquiriesRoute
-  CrmExperiencesRoute: typeof CrmExperiencesRoute
   CrmFormSettingsRoute: typeof CrmFormSettingsRoute
   CrmMediaRoute: typeof CrmMediaRoute
   CrmPackagesRoute: typeof CrmPackagesRouteWithChildren
@@ -470,7 +401,6 @@ interface CrmRouteChildren {
   CrmReviewsRoute: typeof CrmReviewsRoute
   CrmSalesRoute: typeof CrmSalesRoute
   CrmSettingsRoute: typeof CrmSettingsRoute
-  CrmWebsiteContentRoute: typeof CrmWebsiteContentRouteWithChildren
   CrmWebsiteVisitorsRoute: typeof CrmWebsiteVisitorsRoute
 }
 
@@ -480,7 +410,6 @@ const CrmRouteChildren: CrmRouteChildren = {
   CrmDepartureCitiesRoute: CrmDepartureCitiesRoute,
   CrmDestinationsRoute: CrmDestinationsRoute,
   CrmEnquiriesRoute: CrmEnquiriesRoute,
-  CrmExperiencesRoute: CrmExperiencesRoute,
   CrmFormSettingsRoute: CrmFormSettingsRoute,
   CrmMediaRoute: CrmMediaRoute,
   CrmPackagesRoute: CrmPackagesRouteWithChildren,
@@ -489,7 +418,6 @@ const CrmRouteChildren: CrmRouteChildren = {
   CrmReviewsRoute: CrmReviewsRoute,
   CrmSalesRoute: CrmSalesRoute,
   CrmSettingsRoute: CrmSettingsRoute,
-  CrmWebsiteContentRoute: CrmWebsiteContentRouteWithChildren,
   CrmWebsiteVisitorsRoute: CrmWebsiteVisitorsRoute,
 }
 

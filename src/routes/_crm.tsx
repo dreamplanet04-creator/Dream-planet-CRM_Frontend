@@ -1,6 +1,13 @@
-import { Fragment } from "react";
-import { Link, Outlet, createFileRoute, redirect, useRouterState } from "@tanstack/react-router";
-import { ExternalLink, FlaskConical, RotateCcw, TriangleAlert } from "lucide-react";
+import { Fragment, useEffect } from "react";
+import {
+  Link,
+  Outlet,
+  createFileRoute,
+  redirect,
+  useNavigate,
+  useRouterState,
+} from "@tanstack/react-router";
+import { Cloud, ExternalLink, FlaskConical, RotateCcw, TriangleAlert } from "lucide-react";
 
 import { AppSidebar } from "@/components/crm/app-sidebar";
 import { GlobalSearch } from "@/components/crm/global-search";
@@ -18,14 +25,16 @@ import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { getSession } from "@/lib/crm/auth";
+import { isFirebaseAuthEnabled, useSession, waitForSession } from "@/lib/crm/auth";
 import { resetDb, useDb, useStorageCorrupted } from "@/lib/crm/store";
 
 export const Route = createFileRoute("/_crm")({
-  // Sign-in and all data live in browser storage in this demo, so the CRM renders in the browser only.
+  // Sign-in and all data live in the browser (Firebase or local storage), so the CRM renders in the browser only.
   ssr: false,
-  beforeLoad: () => {
-    if (!getSession()) throw redirect({ to: "/login" });
+  beforeLoad: async () => {
+    // Waits for Firebase to restore the session (resolves immediately in demo mode).
+    const session = await waitForSession();
+    if (!session) throw redirect({ to: "/login" });
   },
   pendingComponent: ShellSkeleton,
   component: CrmLayout,
@@ -67,7 +76,7 @@ function useCrumbs() {
       ? detail === "new"
         ? "New package"
         : (db.packages.find((p) => p.id === detail)?.title ?? "Package")
-      : (db.pages.find((p) => p.id === detail)?.name ?? detail);
+      : detail;
   crumbs.push({ label });
   return crumbs;
 }
@@ -75,6 +84,15 @@ function useCrumbs() {
 function CrmLayout() {
   const crumbs = useCrumbs();
   const corrupted = useStorageCorrupted();
+  const session = useSession();
+  const navigate = useNavigate();
+  const firebase = isFirebaseAuthEnabled();
+
+  // Sends the user back to sign-in when the session ends while the CRM is open
+  // (explicit sign-out, or a 401 the API client couldn't recover from).
+  useEffect(() => {
+    if (!session) void navigate({ to: "/login", replace: true });
+  }, [session, navigate]);
 
   return (
     <TooltipProvider delayDuration={200}>
@@ -111,13 +129,14 @@ function CrmLayout() {
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span className="hidden shrink-0 cursor-default items-center gap-1.5 rounded-full border border-primary/30 bg-accent px-2.5 py-1 text-xs font-semibold text-accent-foreground sm:inline-flex">
-                    <FlaskConical className="size-3.5" />
-                    Frontend demo
+                    {firebase ? <Cloud className="size-3.5" /> : <FlaskConical className="size-3.5" />}
+                    {firebase ? "Live API" : "Frontend demo"}
                   </span>
                 </TooltipTrigger>
                 <TooltipContent className="max-w-64">
-                  Nothing here is connected to a server. Changes are saved in this browser only and
-                  don't affect the live website.
+                  {firebase
+                    ? "Destinations, packages and departure cities are saved to the Dream Planet API. Other CRM modules still use this browser's demo data."
+                    : "Nothing here is connected to a server. Changes are saved in this browser only and don't affect the live website."}
                 </TooltipContent>
               </Tooltip>
               <Button variant="ghost" size="icon" asChild className="shrink-0">

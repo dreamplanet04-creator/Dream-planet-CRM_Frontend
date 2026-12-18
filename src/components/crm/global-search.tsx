@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { FileText, Inbox, Map, Package, PlaneTakeoff, Search, Sparkles } from "lucide-react";
+import { Inbox, Map, Package, PlaneTakeoff, Search } from "lucide-react";
 
 import {
   CommandDialog,
@@ -100,24 +100,6 @@ export function GlobalSearch() {
               >
                 <PlaneTakeoff className="size-4" />
                 {c.name} · {c.code}
-              </CommandItem>
-            ))}
-          </CommandGroup>
-          <CommandGroup heading="Website pages">
-            {db.pages.map((p) => (
-              <CommandItem
-                key={p.id}
-                value={`page ${p.name} ${p.id}`}
-                onSelect={() =>
-                  go(() =>
-                    p.kind === "experience"
-                      ? navigate({ to: "/experiences/$key", params: { key: p.id } })
-                      : navigate({ to: "/website-content/$page", params: { page: p.id } }),
-                  )
-                }
-              >
-                {p.kind === "experience" ? <Sparkles className="size-4" /> : <FileText className="size-4" />}
-                {p.name}
               </CommandItem>
             ))}
           </CommandGroup>

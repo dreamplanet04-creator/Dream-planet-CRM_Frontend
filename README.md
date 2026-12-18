@@ -22,3 +22,29 @@ cd <repository-name>
 npm i
 npm run dev
 ```
+
+## Dream-Planet backend integration
+
+Destinations, Packages and Departure Cities read and write through the Dream-Planet API
+(`backend/` in this repo), and sign-in uses Firebase email/password auth with an admin check
+against `GET /api/crm/me`. Copy `.env.example` to `.env` and fill it in:
+
+```sh
+VITE_FIREBASE_API_KEY=...
+VITE_FIREBASE_AUTH_DOMAIN=...
+VITE_FIREBASE_PROJECT_ID=...
+VITE_FIREBASE_APP_ID=...
+VITE_API_BASE_URL=http://localhost:5000/api
+```
+
+- With no `VITE_FIREBASE_*` values the CRM stays in its original **demo mode**: the local
+  sign-in (`DEMO_ADMIN`) and browser-storage data are used and no API calls are made.
+- The dev server is pinned to port **5174**, so the backend needs
+  `CORS_ORIGIN=http://localhost:5173,http://localhost:5174` (see `backend/.env.example`).
+- Only Firebase users with an `admins/{uid}` Firestore document can open the CRM.
+- API failures are shown as errors with a Retry action; while Firebase is configured the CRM
+  never substitutes its local demo data for Destinations, Packages or Departure Cities.
+- Every managed image is served from Cloudflare R2 through the backend media API. The CRM keeps
+  no local image files and never stores images in Firestore or browser storage; uploads must go
+  through the secure backend R2 upload flow.
+

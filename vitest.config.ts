@@ -4,6 +4,9 @@ import path from "node:path";
 
 export default defineConfig({
   plugins: [react()],
+  // Tests must not read the developer's `.env` (Firebase config): the suite pins the
+  // CRM's demo-mode behaviour and mocks Firebase explicitly where needed.
+  envDir: path.resolve(__dirname, "src/test"),
   test: {
     environment: "jsdom",
     globals: true,

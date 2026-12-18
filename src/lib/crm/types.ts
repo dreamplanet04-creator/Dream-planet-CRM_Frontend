@@ -4,6 +4,22 @@
 export type PublishStatus = "published" | "draft";
 export type Region = "domestic" | "international";
 
+/**
+ * Reference to an itinerary PDF stored in Cloudflare R2. The browser never holds
+ * PDF bytes: only the media key is persisted (Firestore or demo store) and the
+ * R2 URL is resolved from the media API for previews.
+ */
+export interface ItineraryPdf {
+  /** Media key of the R2 media record that holds the PDF. */
+  mediaKey: string;
+  /** Original file name shown in the CRM. */
+  name: string;
+  /** R2 URL resolved from the media library; `""` when it isn't available. */
+  url: string;
+  contentType?: string;
+  size?: number;
+}
+
 export interface Destination {
   id: string;
   slug: string;
@@ -18,8 +34,16 @@ export interface Destination {
   seoTitle: string;
   seoDescription: string;
   updatedAt: string;
-  itinerary?: { day: number; title: string; description: string; activities: string; meals: string; accommodation: string; notes: string }[];
-  itineraryPdf?: { name: string; dataUrl: string } | null;
+  itinerary?: {
+    day: number;
+    title: string;
+    description: string;
+    activities: string;
+    meals: string;
+    accommodation: string;
+    notes: string;
+  }[];
+  itineraryPdf?: ItineraryPdf | null;
 }
 
 export interface ItineraryDay {
@@ -132,15 +156,6 @@ export interface SeedForm {
   }[];
 }
 
-export interface MediaItem {
-  id: string;
-  name: string;
-  url: string;
-  format: string;
-  folder: string;
-  addedAt: string;
-}
-
 export const ENQUIRY_TYPES = [
   "Custom trip",
   "Package enquiry",
@@ -220,6 +235,8 @@ export interface FormSetting {
   popupEnabled: boolean;
   popupHeading: string;
   popupDescription: string;
+  /** Active forms are published on the public Website and accept public submissions. */
+  active: boolean;
 }
 
 export interface Settings {
@@ -323,8 +340,6 @@ export interface Db {
   destinations: Destination[];
   packages: TravelPackage[];
   cities: City[];
-  pages: ContentPage[];
-  media: MediaItem[];
   enquiries: Enquiry[];
   reviews: Review[];
   forms: FormSetting[];

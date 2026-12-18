@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { MoreHorizontal, Pencil, PlaneTakeoff, Plus, Power, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 
+import { CatalogErrorState, CatalogLoading } from "@/components/crm/catalog-status";
 import { ImageField } from "@/components/crm/editors";
 import {
   ConfirmDialog,
@@ -35,11 +37,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { nowIso, slugify, uid } from "@/lib/crm/format";
+import { errorMessage, fieldErrors } from "@/lib/crm/api-client";
+import { useCitiesCatalog, usePackagesCatalog } from "@/lib/crm/catalog";
+import { nowIso, slugify } from "@/lib/crm/format";
 import { crmHead, mergeSearch } from "@/lib/crm/head";
 import { listSearchSchema, paginate, sortRows, type ListSearch } from "@/lib/crm/list-search";
-import { packagesForCity, removeCity, slugError } from "@/lib/crm/rules";
-import { saveDb, useDb } from "@/lib/crm/store";
+import { packagesForCity, slugError } from "@/lib/crm/rules";
 import type { City } from "@/lib/crm/types";
 
 export const Route = createFileRoute("/_crm/departure-cities")({
@@ -51,16 +54,17 @@ export const Route = createFileRoute("/_crm/departure-cities")({
 const blank = (): City => ({ id: "", slug: "", name: "", code: "", landmark: "", image: "", active: true, updatedAt: "" });
 
 function CitiesPage() {
-  const db = useDb();
+  const cities = useCitiesCatalog();
+  const packages = usePackagesCatalog();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const set = (patch: ListSearch) =>
     void navigate({ to: ".", search: (prev) => mergeSearch(prev, patch), replace: true });
   const [deleting, setDeleting] = useState<City | null>(null);
 
-  const linked = (id: string) => packagesForCity(db.packages, id);
+  const linked = (id: string) => packagesForCity(packages.items, id);
   const q = (search.q ?? "").trim().toLowerCase();
-  const filtered = db.cities.filter(
+  const filtered = cities.items.filter(
     (c) =>
       (!q || `${c.name} ${c.code} ${c.landmark}`.toLowerCase().includes(q)) &&
       (!search.status || (search.status === "active") === c.active),
@@ -69,17 +73,30 @@ function CitiesPage() {
     key === "packages" ? linked(c.id).length : key === "code" ? c.code : c.name,
   );
   const page = paginate(sorted, search.page);
-  const editing = search.view === "new" ? blank() : (db.cities.find((c) => c.id === search.view) ?? null);
+  const editing =
+    search.view === "new"
+      ? blank()
+      : (cities.items.find((c) => c.id === search.view || c.slug === search.view) ?? null);
   const deletingPackages = deleting ? linked(deleting.id) : [];
 
-  const toggle = (c: City) =>
-    saveDb(
-      (s) => ({
-        ...s,
-        cities: s.cities.map((x) => (x.id === c.id ? { ...x, active: !x.active, updatedAt: nowIso() } : x)),
-      }),
-      c.active ? `${c.name} set to inactive` : `${c.name} set to active`,
-    );
+  const toggle = (c: City) => {
+    void cities.setActive(c.slug, !c.active).catch((error) => {
+      toast.error(`Couldn't update ${c.name}`, { description: errorMessage(error) });
+    });
+  };
+
+  const askDelete = (c: City) => {
+    // The CRM API refuses to delete a city that packages still depart from; the
+    // local demo store cascades the removal instead.
+    const n = linked(c.id).length;
+    if (cities.usingApi && n > 0) {
+      toast.error(`${c.name} can't be deleted yet`, {
+        description: `${n} package${n === 1 ? " departs" : "s depart"} from it. Remove the city from ${n === 1 ? "that package" : "those packages"} first.`,
+      });
+      return;
+    }
+    setDeleting(c);
+  };
 
   return (
     <div>
@@ -108,11 +125,19 @@ function CitiesPage() {
       </Toolbar>
 
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-card">
-        {page.total === 0 ? (
+        {cities.loading ? (
+          <CatalogLoading label="departure cities" />
+        ) : cities.error ? (
+          <CatalogErrorState
+            title="Departure cities couldn't be loaded"
+            message={cities.error}
+            onRetry={cities.reload}
+          />
+        ) : page.total === 0 ? (
           <EmptyState
             icon={<PlaneTakeoff className="size-5" />}
-            title={db.cities.length === 0 ? "No departure cities yet" : "No cities match"}
-            description={db.cities.length === 0 ? "Add the first city travellers can depart from." : "Try a different search or status."}
+            title={cities.items.length === 0 ? "No departure cities yet" : "No cities match"}
+            description={cities.items.length === 0 ? "Add the first city travellers can depart from." : "Try a different search or status."}
             action={<Button onClick={() => set({ view: "new" })}>Add city</Button>}
           />
         ) : (
@@ -169,7 +194,7 @@ function CitiesPage() {
                             <Power className="size-4" /> {c.active ? "Set inactive" : "Set active"}
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
-                          <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => setDeleting(c)}>
+                          <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => askDelete(c)}>
                             <Trash2 className="size-4" /> Delete
                           </DropdownMenuItem>
                         </DropdownMenuContent>
@@ -185,7 +210,17 @@ function CitiesPage() {
       </div>
 
       {editing ? (
-        <CityEditor key={editing.id || "new"} initial={editing} others={db.cities} onClose={() => set({ view: undefined })} />
+        <CityEditor
+          key={editing.id || "new"}
+          initial={editing}
+          others={cities.items}
+          usingApi={cities.usingApi}
+          onSubmit={async (record) => {
+            if (!editing.id) await cities.create(record);
+            else await cities.update(record);
+          }}
+          onClose={() => set({ view: undefined })}
+        />
       ) : null}
 
       <ConfirmDialog
@@ -212,43 +247,69 @@ function CitiesPage() {
         }
         onConfirm={() => {
           if (!deleting) return;
-          saveDb((s) => removeCity(s, deleting.id), `${deleting.name} deleted`);
+          const target = deleting;
           setDeleting(null);
+          void cities.remove(target.slug).catch((error) => {
+            toast.error(`Couldn't delete ${target.name}`, { description: errorMessage(error) });
+          });
         }}
       />
     </div>
   );
 }
 
-function CityEditor({ initial, others, onClose }: { initial: City; others: City[]; onClose: () => void }) {
+function CityEditor({
+  initial,
+  others,
+  usingApi,
+  onSubmit,
+  onClose,
+}: {
+  initial: City;
+  others: City[];
+  usingApi: boolean;
+  onSubmit: (record: City) => Promise<void>;
+  onClose: () => void;
+}) {
   const isNew = !initial.id;
   const [c, setC] = useState(initial);
   const [slugTouched, setSlugTouched] = useState(!isNew);
   const [errors, setErrors] = useState<Record<string, string | null>>({});
+  const [saving, setSaving] = useState(false);
   const patch = (p: Partial<City>) => setC((prev) => ({ ...prev, ...p }));
+  // The API identifies records by slug and PATCH cannot rename one.
+  const slugLocked = usingApi && !isNew;
 
-  const save = () => {
+  const save = async () => {
     const code = c.code.trim().toUpperCase();
+    const slug = slugify(c.slug || c.name);
     const next: Record<string, string | null> = {
       name: c.name.trim() ? null : "City name is required.",
-      slug: slugError(c.slug, others, isNew ? null : c.id),
+      slug: slugError(slug, others, isNew ? null : c.id),
       code: !/^[A-Z]{3}$/.test(code)
         ? "Use the 3-letter airport code, e.g. BOM."
         : others.some((o) => o.code === code && o.id !== c.id)
           ? "This airport code is already in use."
           : null,
+      form: null,
     };
     setErrors(next);
-    if (Object.values(next).some(Boolean)) return;
-    const record: City = { ...c, code, id: isNew ? uid("city") : c.id, updatedAt: nowIso() };
-    const ok = saveDb(
-      (s) => ({
-        ...s,
-        cities: isNew ? [...s.cities, record] : s.cities.map((x) => (x.id === record.id ? record : x)),
-      }),
-      isNew ? `${record.name} added` : `${record.name} saved`,
-    );
-    if (ok) onClose();
+    if (next["name"] || next["slug"] || next["code"]) return;
+    const record: City = { ...c, code, slug, updatedAt: nowIso() };
+    setSaving(true);
+    try {
+      await onSubmit(record);
+      onClose();
+    } catch (caught) {
+      const parsed = fieldErrors(
+        caught,
+        ["name", "slug", "code", "landmark", "image", "active"],
+        { published: "active" },
+      );
+      setErrors({ ...parsed.fields, form: parsed.form });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -256,20 +317,36 @@ function CityEditor({ initial, others, onClose }: { initial: City; others: City[
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{isNew ? "Add departure city" : `Edit ${initial.name}`}</DialogTitle>
-          <DialogDescription>Fields marked * are required.</DialogDescription>
+          <DialogDescription>
+            Fields marked * are required.
+            {usingApi ? " Changes are saved to the Dream Planet API." : ""}
+          </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="City name" htmlFor="c-name" required error={errors["name"]}>
             <Input
               id="c-name"
               value={c.name}
-              onChange={(e) => patch(slugTouched ? { name: e.target.value } : { name: e.target.value, slug: slugify(e.target.value) })}
+              onChange={(e) =>
+                patch(
+                  slugTouched || slugLocked
+                    ? { name: e.target.value }
+                    : { name: e.target.value, slug: slugify(e.target.value) },
+                )
+              }
             />
           </Field>
-          <Field label="Slug" htmlFor="c-slug" required error={errors["slug"]}>
+          <Field
+            label="Slug"
+            htmlFor="c-slug"
+            required
+            error={errors["slug"]}
+            hint={slugLocked ? "Slugs can't be renamed after creation in the API." : undefined}
+          >
             <Input
               id="c-slug"
               value={c.slug}
+              disabled={slugLocked}
               onChange={(e) => {
                 setSlugTouched(true);
                 patch({ slug: e.target.value });
@@ -293,11 +370,18 @@ function CityEditor({ initial, others, onClose }: { initial: City; others: City[
             <Switch checked={c.active} onCheckedChange={(active) => patch({ active })} aria-label="Active" />
           </div>
         </div>
+        {errors["form"] ? (
+          <p role="alert" className="text-sm font-medium text-destructive">
+            {errors["form"]}
+          </p>
+        ) : null}
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
-          <Button onClick={save}>{isNew ? "Add city" : "Save changes"}</Button>
+          <Button onClick={() => void save()} disabled={saving}>
+            {saving ? "Saving…" : isNew ? "Add city" : "Save changes"}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

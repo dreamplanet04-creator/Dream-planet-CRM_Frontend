@@ -1,0 +1,627 @@
+/**
+ * Translation layer between the Dream-Planet backend catalog API and the CRM's
+ * existing view-model types (`./types`).
+ *
+ * The backend stores Cloudflare R2 media keys (e.g. `"kashmir"`), while the CRM
+ * renders absolute R2 URLs resolved from the backend media API (`/crm/media`).
+ * These helpers bridge both directions so the UI can keep working with plain
+ * URLs and the API only ever sees validated media keys.
+ */
+
+import { ENQUIRY_STATUSES, ENQUIRY_TYPES, PACKAGE_CATEGORIES } from "./types";
+import type {
+  City,
+  Destination,
+  Enquiry,
+  EnquiryStatus,
+  EnquiryType,
+  FormField,
+  FormSetting,
+  ItineraryPdf,
+  Region,
+  TravelPackage,
+} from "./types";
+
+/** Mirrors backend `MEDIA_KEY_PATTERN`: lowercase segments joined by `-` or `_`. */
+const MEDIA_KEY_PATTERN = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
+
+// ---------------------------------------------------------------------------
+// Backend response shapes (mirrors `backend/src/modules/*/*.schemas.ts`)
+// ---------------------------------------------------------------------------
+
+export interface ApiDestination {
+  slug: string;
+  name: string;
+  region: Region;
+  country: string;
+  image: string;
+  mood: string;
+  blurb: string;
+  bestTime: string;
+  /** Media key of the R2 PDF media record, or `null` when there is no attachment. */
+  itineraryPdf?: string | null;
+  published: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ApiItineraryDay {
+  title: string;
+  text: string;
+}
+
+export type ApiPackageCategory = (typeof PACKAGE_CATEGORIES)[number];
+
+export interface ApiPackage {
+  slug: string;
+  title: string;
+  destination: string;
+  image: string;
+  gallery: string[];
+  nights: number;
+  days: number;
+  price: number;
+  priceNote: string;
+  category: ApiPackageCategory;
+  popularity: number;
+  summary: string;
+  highlights: string[];
+  itinerary: ApiItineraryDay[];
+  inclusions: string[];
+  exclusions: string[];
+  info: string[];
+  fromItinerary?: boolean;
+  departures?: string[];
+  published: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ApiDepartureCity {
+  slug: string;
+  name: string;
+  code: string;
+  landmark: string;
+  hue: number;
+  image?: string;
+  published: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ApiEnquiryNote {
+  id: string;
+  text: string;
+  at: string;
+}
+
+export interface ApiEnquiry {
+  id: string;
+  type: EnquiryType;
+  name: string;
+  phone: string;
+  email: string;
+  destinationId: string;
+  packageId: string;
+  /** Captured by the public Website forms; the CRM doesn't edit it yet. */
+  departureCityId?: string;
+  status: EnquiryStatus;
+  fields: { label: string; value: string }[];
+  message: string;
+  notes: ApiEnquiryNote[];
+  followUpDate: string;
+  submittedAt: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ApiFormField {
+  key: string;
+  label: string;
+  kind: string;
+  placeholder: string;
+  help: string;
+  required: boolean;
+  options: string[];
+}
+
+export interface ApiFormSetting {
+  id: string;
+  name: string;
+  usedOn: string;
+  heading: string;
+  description: string;
+  fields: ApiFormField[];
+  submitLabel: string;
+  successMessage: string;
+  popupEnabled: boolean;
+  popupHeading: string;
+  popupDescription: string;
+  /** `false` hides the form from the public Website and stops its submissions. */
+  active?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ApiMediaRecord {
+  key: string;
+  objectKey: string;
+  sourcePath?: string;
+  /** Public Cloudflare R2 URL resolved by the backend (`null` when unavailable). */
+  url: string | null;
+  published?: boolean;
+  /** Present on files uploaded through the CRM upload API. */
+  kind?: "image" | "pdf";
+  folder?: string;
+  filename?: string;
+  contentType?: string;
+  size?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Request payloads (mirror backend create/update schemas)
+// ---------------------------------------------------------------------------
+
+export interface DestinationPayload {
+  slug: string;
+  name: string;
+  region: Region;
+  country: string;
+  image: string;
+  mood: string;
+  blurb: string;
+  bestTime: string;
+  /** Media key of the R2 itinerary PDF, or `null` to clear it. */
+  itineraryPdf: string | null;
+  published: boolean;
+}
+
+export type DestinationUpdatePayload = Omit<DestinationPayload, "slug">;
+
+export interface PackagePayload {
+  slug: string;
+  title: string;
+  destination: string;
+  image: string;
+  gallery: string[];
+  nights: number;
+  days: number;
+  price: number;
+  priceNote: string;
+  category: ApiPackageCategory;
+  popularity: number;
+  summary: string;
+  highlights: string[];
+  itinerary: ApiItineraryDay[];
+  inclusions: string[];
+  exclusions: string[];
+  info: string[];
+  fromItinerary: boolean;
+  departures: string[];
+  published: boolean;
+}
+
+export type PackageUpdatePayload = Omit<PackagePayload, "slug">;
+
+export interface CityPayload {
+  slug: string;
+  name: string;
+  code: string;
+  landmark: string;
+  hue: number;
+  image?: string;
+  published: boolean;
+}
+
+export type CityUpdatePayload = Omit<CityPayload, "slug" | "image"> & { image: string | null };
+
+/** Body for `POST /crm/enquiries`. Ids and `submittedAt` are generated by the API. */
+export interface EnquiryPayload {
+  type: EnquiryType;
+  name: string;
+  phone: string;
+  email: string;
+  destinationId: string;
+  packageId: string;
+  status: EnquiryStatus;
+  message: string;
+  fields: { label: string; value: string }[];
+  notes: ApiEnquiryNote[];
+  followUpDate: string;
+}
+
+export type EnquiryUpdatePayload = Partial<EnquiryPayload>;
+
+/** Body for `POST /crm/form-settings`. Timestamps are owned by the API. */
+export interface FormSettingPayload {
+  id: string;
+  name: string;
+  usedOn: string;
+  heading: string;
+  description: string;
+  fields: ApiFormField[];
+  submitLabel: string;
+  successMessage: string;
+  popupEnabled: boolean;
+  popupHeading: string;
+  popupDescription: string;
+  active: boolean;
+}
+
+export type FormSettingUpdatePayload = Omit<FormSettingPayload, "id">;
+
+// ---------------------------------------------------------------------------
+// Media key <-> URL mapping
+// ---------------------------------------------------------------------------
+
+let mediaUrlByKey = new Map<string, string>();
+let mediaKeyByUrl = new Map<string, string>();
+let mediaMetaByKey = new Map<string, { filename?: string; contentType?: string; size?: number }>();
+
+export interface MediaOverride {
+  key: string;
+  url: string | null;
+  filename?: string;
+  contentType?: string;
+  size?: number;
+}
+
+/**
+ * Applies the media records fetched from `/crm/media`. Keys with a null R2 URL are
+ * left out so the UI shows a placeholder instead of falling back to another image.
+ */
+export function setMediaUrlOverrides(entries: MediaOverride[]): void {
+  const resolved = new Map<string, string>();
+  const meta = new Map<string, { filename?: string; contentType?: string; size?: number }>();
+  for (const entry of entries) {
+    if (typeof entry.url === "string" && entry.url.length > 0) resolved.set(entry.key, entry.url);
+    const info: { filename?: string; contentType?: string; size?: number } = {};
+    if (typeof entry.filename === "string" && entry.filename.trim()) {
+      info.filename = entry.filename.trim();
+    }
+    if (typeof entry.contentType === "string" && entry.contentType.trim()) {
+      info.contentType = entry.contentType.trim();
+    }
+    if (typeof entry.size === "number") info.size = entry.size;
+    if (Object.keys(info).length > 0) meta.set(entry.key, info);
+  }
+  mediaUrlByKey = resolved;
+  mediaKeyByUrl = new Map(Array.from(resolved, ([key, url]) => [url, key]));
+  mediaMetaByKey = meta;
+}
+
+/**
+ * Turns a backend media key into a renderable Cloudflare R2 URL (passes through
+ * absolute URLs). Returns `""` when the key has no R2 URL so callers render a
+ * placeholder; there is no bundled/local fallback image.
+ */
+export function mediaKeyToUrl(key: string | null | undefined): string {
+  const value = (key ?? "").trim();
+  if (!value) return "";
+  if (/^https?:\/\//i.test(value)) return value;
+  return mediaUrlByKey.get(value) ?? "";
+}
+
+/** Turns a rendered URL back into the media key the backend validates. */
+export function mediaUrlToKey(url: string): string {
+  const value = url.trim();
+  if (!value) return "";
+  const fromApi = mediaKeyByUrl.get(value);
+  if (fromApi) return fromApi;
+  const match = /\/media\/site\/([^/?#]+)\//.exec(value);
+  const candidate = match?.[1] ?? "";
+  return MEDIA_KEY_PATTERN.test(candidate) ? candidate : "";
+}
+
+// ---------------------------------------------------------------------------
+// Destinations
+// ---------------------------------------------------------------------------
+
+function stamp(record: { createdAt?: string; updatedAt?: string }): string {
+  return record.updatedAt ?? record.createdAt ?? "";
+}
+
+/**
+ * Builds the CRM's itinerary PDF view model from a backend media key. The URL is
+ * resolved from the R2 media library; the browser never stores PDF contents.
+ */
+export function toItineraryPdf(mediaKey: string | null | undefined): ItineraryPdf | null {
+  const key = (mediaKey ?? "").trim();
+  if (!key) return null;
+  const meta = mediaMetaByKey.get(key);
+  return {
+    mediaKey: key,
+    name: meta?.filename ?? `${key}.pdf`,
+    url: mediaKeyToUrl(key),
+    ...(meta?.contentType ? { contentType: meta.contentType } : {}),
+    ...(meta?.size !== undefined ? { size: meta.size } : {}),
+  };
+}
+
+export function toDestination(api: ApiDestination): Destination {
+  return {
+    id: api.slug,
+    slug: api.slug,
+    name: api.name,
+    country: api.country,
+    region: api.region,
+    mood: api.mood,
+    description: api.blurb,
+    bestTime: api.bestTime,
+    image: mediaKeyToUrl(api.image),
+    status: api.published ? "published" : "draft",
+    seoTitle: "",
+    seoDescription: "",
+    updatedAt: stamp(api),
+    itinerary: [],
+    itineraryPdf: toItineraryPdf(api.itineraryPdf),
+  };
+}
+
+export function destinationPayload(record: Destination): DestinationPayload {
+  return {
+    slug: record.slug.trim(),
+    name: record.name.trim(),
+    region: record.region,
+    country: record.country.trim(),
+    image: mediaUrlToKey(record.image),
+    mood: record.mood.trim(),
+    blurb: record.description.trim(),
+    bestTime: record.bestTime.trim(),
+    itineraryPdf: record.itineraryPdf?.mediaKey ?? null,
+    published: record.status === "published",
+  };
+}
+
+export function destinationUpdatePayload(record: Destination): DestinationUpdatePayload {
+  const { slug: _slug, ...payload } = destinationPayload(record);
+  return payload;
+}
+
+// ---------------------------------------------------------------------------
+// Packages
+// ---------------------------------------------------------------------------
+
+function cleanList(items: string[]): string[] {
+  return items.map((item) => item.trim()).filter((item) => item.length > 0);
+}
+
+function packageCategory(value: string): ApiPackageCategory {
+  return (PACKAGE_CATEGORIES as readonly string[]).includes(value)
+    ? (value as ApiPackageCategory)
+    : "Family";
+}
+
+export function toPackage(api: ApiPackage): TravelPackage {
+  return {
+    id: api.slug,
+    slug: api.slug,
+    title: api.title,
+    destinationId: api.destination,
+    category: api.category,
+    summary: api.summary,
+    image: mediaKeyToUrl(api.image),
+    gallery: api.gallery.map((key) => mediaKeyToUrl(key)).filter((url) => url.length > 0),
+    price: api.price,
+    priceNote: api.priceNote,
+    days: api.days,
+    nights: api.nights,
+    popularity: api.popularity,
+    signature: api.fromItinerary ?? false,
+    highlights: [...api.highlights],
+    itinerary: api.itinerary.map((day) => ({ title: day.title, text: day.text })),
+    inclusions: [...api.inclusions],
+    exclusions: [...api.exclusions],
+    info: [...api.info],
+    departureCityIds: [...(api.departures ?? [])],
+    status: api.published ? "published" : "draft",
+    visible: true,
+    updatedAt: stamp(api),
+  };
+}
+
+export function packagePayload(record: TravelPackage): PackagePayload {
+  return {
+    slug: record.slug.trim(),
+    title: record.title.trim(),
+    destination: record.destinationId,
+    image: mediaUrlToKey(record.image),
+    gallery: record.gallery.map((url) => mediaUrlToKey(url)).filter((key) => key.length > 0),
+    nights: Math.trunc(record.nights),
+    days: Math.trunc(record.days),
+    price: record.price,
+    priceNote: record.priceNote.trim(),
+    category: packageCategory(record.category),
+    popularity: record.popularity,
+    summary: record.summary.trim(),
+    highlights: cleanList(record.highlights),
+    itinerary: record.itinerary.map((day) => ({
+      title: day.title.trim(),
+      text: day.text.trim(),
+    })),
+    inclusions: cleanList(record.inclusions),
+    exclusions: cleanList(record.exclusions),
+    info: cleanList(record.info),
+    fromItinerary: record.signature,
+    departures: [...record.departureCityIds],
+    published: record.status === "published",
+  };
+}
+
+export function packageUpdatePayload(record: TravelPackage): PackageUpdatePayload {
+  const { slug: _slug, ...payload } = packagePayload(record);
+  return payload;
+}
+
+// ---------------------------------------------------------------------------
+// Departure cities
+// ---------------------------------------------------------------------------
+
+/**
+ * Deterministic hue so new departure cities get a stable card tint. Mirrors the
+ * backend's default when `hue` is omitted from a create payload.
+ */
+export function cityHue(slug: string): number {
+  let hash = 0;
+  for (const ch of slug) hash = (hash * 31 + ch.charCodeAt(0)) % 360;
+  return hash;
+}
+
+export function toCity(api: ApiDepartureCity): City {
+  return {
+    id: api.slug,
+    slug: api.slug,
+    name: api.name,
+    code: api.code,
+    landmark: api.landmark,
+    image: mediaKeyToUrl(api.image),
+    active: api.published,
+    updatedAt: stamp(api),
+  };
+}
+
+export function cityPayload(record: City): CityPayload {
+  const slug = record.slug.trim();
+  const image = mediaUrlToKey(record.image);
+  return {
+    slug,
+    name: record.name.trim(),
+    code: record.code.trim().toUpperCase(),
+    landmark: record.landmark.trim(),
+    hue: cityHue(slug),
+    ...(image ? { image } : {}),
+    published: record.active,
+  };
+}
+
+export function cityUpdatePayload(record: City): CityUpdatePayload {
+  const { slug: _slug, ...payload } = cityPayload(record);
+  return { ...payload, image: mediaUrlToKey(record.image) || null };
+}
+
+// ---------------------------------------------------------------------------
+// Enquiries
+// ---------------------------------------------------------------------------
+
+function enquiryType(value: string): EnquiryType {
+  return (ENQUIRY_TYPES as readonly string[]).includes(value)
+    ? (value as EnquiryType)
+    : "Custom trip";
+}
+
+function enquiryStatus(value: string): EnquiryStatus {
+  return (ENQUIRY_STATUSES as readonly string[]).includes(value) ? (value as EnquiryStatus) : "New";
+}
+
+/** Maps a backend enquiry document onto the CRM view model. API records are never samples. */
+export function toEnquiry(api: ApiEnquiry): Enquiry {
+  return {
+    id: api.id,
+    sample: false,
+    type: enquiryType(api.type),
+    name: api.name,
+    phone: api.phone,
+    email: api.email,
+    destinationId: api.destinationId,
+    packageId: api.packageId,
+    submittedAt: api.submittedAt,
+    status: enquiryStatus(api.status),
+    fields: api.fields.map((field) => ({ label: field.label, value: field.value })),
+    message: api.message,
+    notes: api.notes.map((note) => ({ id: note.id, text: note.text, at: note.at })),
+    followUpDate: api.followUpDate,
+  };
+}
+
+/**
+ * Builds the create/update body. `departureCityId` is deliberately never sent so a
+ * city captured by the public Website form isn't cleared by a CRM edit, and
+ * server-owned fields (`id`, `submittedAt`) are left out entirely.
+ */
+export function enquiryPayload(record: Enquiry): EnquiryPayload {
+  return {
+    type: enquiryType(record.type),
+    name: record.name.trim(),
+    phone: record.phone.trim(),
+    email: record.email.trim(),
+    destinationId: record.destinationId.trim(),
+    packageId: record.packageId.trim(),
+    status: enquiryStatus(record.status),
+    message: record.message.trim(),
+    fields: record.fields
+      .map((field) => ({ label: field.label.trim(), value: field.value.trim() }))
+      .filter((field) => field.label.length > 0),
+    notes: record.notes
+      .map((note) => ({ id: note.id.trim(), text: note.text.trim(), at: note.at.trim() }))
+      .filter((note) => note.id.length > 0 && note.text.length > 0 && note.at.length > 0),
+    followUpDate: record.followUpDate.trim(),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Form settings
+// ---------------------------------------------------------------------------
+
+function toFormField(field: ApiFormField): FormField {
+  return {
+    key: field.key,
+    label: field.label,
+    kind: field.kind,
+    placeholder: field.placeholder,
+    help: field.help,
+    required: field.required,
+    options: [...field.options],
+  };
+}
+
+/** Maps a backend form setting document onto the CRM view model. */
+export function toFormSetting(api: ApiFormSetting): FormSetting {
+  return {
+    id: api.id,
+    name: api.name,
+    usedOn: api.usedOn,
+    heading: api.heading,
+    description: api.description,
+    fields: api.fields.map(toFormField),
+    submitLabel: api.submitLabel,
+    successMessage: api.successMessage,
+    popupEnabled: api.popupEnabled,
+    popupHeading: api.popupHeading,
+    popupDescription: api.popupDescription,
+    // Documents written before `active` existed are published forms.
+    active: api.active !== false,
+  };
+}
+
+/** Builds the create/update body; `id` becomes the Firestore document ID. */
+export function formSettingPayload(record: FormSetting): FormSettingPayload {
+  return {
+    id: record.id.trim(),
+    name: record.name.trim(),
+    usedOn: record.usedOn.trim(),
+    heading: record.heading.trim(),
+    description: record.description.trim(),
+    fields: record.fields.map((field) => ({
+      key: field.key.trim(),
+      label: field.label.trim(),
+      kind: field.kind,
+      placeholder: field.placeholder.trim(),
+      help: field.help.trim(),
+      required: field.required,
+      options: field.options.map((option) => option.trim()).filter((option) => option.length > 0),
+    })),
+    submitLabel: record.submitLabel.trim(),
+    successMessage: record.successMessage.trim(),
+    popupEnabled: record.popupEnabled,
+    popupHeading: record.popupHeading.trim(),
+    popupDescription: record.popupDescription.trim(),
+    active: record.active !== false,
+  };
+}
+
+export function formSettingUpdatePayload(record: FormSetting): FormSettingUpdatePayload {
+  const { id: _id, ...payload } = formSettingPayload(record);
+  return payload;
+}

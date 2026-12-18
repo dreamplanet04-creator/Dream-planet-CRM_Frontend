@@ -3,6 +3,7 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { Eye, EyeOff, Map, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { CatalogErrorState, CatalogLoading } from "@/components/crm/catalog-status";
 import { ImageField } from "@/components/crm/editors";
 import {
   ConfirmDialog,
@@ -45,11 +46,13 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
-import { formatDate, nowIso, slugify, uid } from "@/lib/crm/format";
+import { errorMessage, fieldErrors } from "@/lib/crm/api-client";
+import { useDestinationsCatalog, usePackagesCatalog } from "@/lib/crm/catalog";
+import { formatDate, nowIso, slugify } from "@/lib/crm/format";
 import { crmHead, mergeSearch } from "@/lib/crm/head";
+import { MAX_PDF_UPLOAD_BYTES, refreshMediaLibrary, uploadMedia } from "@/lib/crm/media";
 import { listSearchSchema, paginate, sortRows, type ListSearch } from "@/lib/crm/list-search";
 import { packagesForDestination, slugError } from "@/lib/crm/rules";
-import { saveDb, useDb } from "@/lib/crm/store";
 import type { Destination } from "@/lib/crm/types";
 
 export const Route = createFileRoute("/_crm/destinations")({
@@ -77,16 +80,17 @@ const blank = (): Destination => ({
 });
 
 function DestinationsPage() {
-  const db = useDb();
+  const destinations = useDestinationsCatalog();
+  const packages = usePackagesCatalog();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const set = (patch: ListSearch) =>
     void navigate({ to: ".", search: (prev) => mergeSearch(prev, patch), replace: true });
   const [deleting, setDeleting] = useState<Destination | null>(null);
 
-  const count = (id: string) => packagesForDestination(db.packages, id).length;
+  const count = (id: string) => packagesForDestination(packages.items, id).length;
   const q = (search.q ?? "").trim().toLowerCase();
-  const filtered = db.destinations.filter(
+  const filtered = destinations.items.filter(
     (d) =>
       (!q || `${d.name} ${d.country} ${d.mood}`.toLowerCase().includes(q)) &&
       (!search.type || d.region === search.type) &&
@@ -97,20 +101,15 @@ function DestinationsPage() {
   );
   const page = paginate(sorted, search.page);
   const editing =
-    search.view === "new" ? blank() : (db.destinations.find((d) => d.id === search.view) ?? null);
+    search.view === "new"
+      ? blank()
+      : (destinations.items.find((d) => d.id === search.view || d.slug === search.view) ?? null);
 
-  const togglePublish = (d: Destination) =>
-    saveDb(
-      (s) => ({
-        ...s,
-        destinations: s.destinations.map((x) =>
-          x.id === d.id
-            ? { ...x, status: x.status === "published" ? "draft" : "published", updatedAt: nowIso() }
-            : x,
-        ),
-      }),
-      d.status === "published" ? `${d.name} unpublished` : `${d.name} published`,
-    );
+  const togglePublish = (d: Destination) => {
+    void destinations.setPublished(d.slug, d.status !== "published").catch((error) => {
+      toast.error("Couldn't update the destination", { description: errorMessage(error) });
+    });
+  };
 
   const askDelete = (d: Destination) => {
     const n = count(d.id);
@@ -134,6 +133,7 @@ function DestinationsPage() {
           Add destination
         </Button>
       </PageHeader>
+
 
       <Toolbar>
         <SearchInput value={search.q ?? ""} onChange={(v) => set({ q: v })} placeholder="Search destinations" />
@@ -160,17 +160,25 @@ function DestinationsPage() {
       </Toolbar>
 
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-card">
-        {page.total === 0 ? (
+        {destinations.loading ? (
+          <CatalogLoading label="destinations" />
+        ) : destinations.error ? (
+          <CatalogErrorState
+            title="Destinations couldn't be loaded"
+            message={destinations.error}
+            onRetry={destinations.reload}
+          />
+        ) : page.total === 0 ? (
           <EmptyState
             icon={<Map className="size-5" />}
-            title={db.destinations.length === 0 ? "No destinations yet" : "No destinations match"}
+            title={destinations.items.length === 0 ? "No destinations yet" : "No destinations match"}
             description={
-              db.destinations.length === 0
+              destinations.items.length === 0
                 ? "Add your first destination to start building packages for it."
                 : "Try a different search or clear the filters."
             }
             action={
-              db.destinations.length === 0 ? (
+              destinations.items.length === 0 ? (
                 <Button onClick={() => set({ view: "new" })}>Add destination</Button>
               ) : (
                 <Button variant="outline" asChild>
@@ -259,7 +267,12 @@ function DestinationsPage() {
         <DestinationEditor
           key={editing.id || "new"}
           initial={editing}
-          others={db.destinations}
+          others={destinations.items}
+          usingApi={destinations.usingApi}
+          onSubmit={async (previousSlug, record) => {
+            if (!editing.id) await destinations.create(record);
+            else await destinations.update(previousSlug, record);
+          }}
           onClose={() => set({ view: undefined })}
         />
       ) : null}
@@ -272,11 +285,11 @@ function DestinationsPage() {
         confirmLabel="Delete destination"
         onConfirm={() => {
           if (!deleting) return;
-          saveDb(
-            (s) => ({ ...s, destinations: s.destinations.filter((x) => x.id !== deleting.id) }),
-            `${deleting.name} deleted`,
-          );
+          const target = deleting;
           setDeleting(null);
+          void destinations.remove(target.slug).catch((error) => {
+            toast.error(`Couldn't delete ${target.name}`, { description: errorMessage(error) });
+          });
         }}
       />
     </div>
@@ -286,38 +299,98 @@ function DestinationsPage() {
 function DestinationEditor({
   initial,
   others,
+  usingApi,
+  onSubmit,
   onClose,
 }: {
   initial: Destination;
   others: Destination[];
+  usingApi: boolean;
+  onSubmit: (previousSlug: string, record: Destination) => Promise<void>;
   onClose: () => void;
 }) {
   const isNew = !initial.id;
   const [d, setD] = useState(initial);
   const [slugTouched, setSlugTouched] = useState(!isNew);
+  const [saving, setSaving] = useState(false);
+  const [pdfUploading, setPdfUploading] = useState(false);
+  const [pdfProgress, setPdfProgress] = useState<number | null>(null);
   const [errors, setErrors] = useState<Record<string, string | null>>({});
   const patch = (p: Partial<Destination>) => setD((prev) => ({ ...prev, ...p }));
+  // The API identifies records by slug and PATCH cannot rename one.
+  const slugLocked = usingApi && !isNew;
 
-  const save = () => {
+  const uploadItineraryPdf = async (file: File) => {
+    if (file.type !== "application/pdf") {
+      toast.error("Only PDF files are allowed");
+      return;
+    }
+    if (file.size > MAX_PDF_UPLOAD_BYTES) {
+      toast.error("PDF must be 10 MB or smaller");
+      return;
+    }
+    if (!usingApi) {
+      // Never fall back to storing the PDF in the browser.
+      toast.error("PDF upload isn't available", {
+        description:
+          "Connect the Dream Planet API and sign in as an admin to store itinerary PDFs in Cloudflare R2. PDFs are never saved in the browser.",
+      });
+      return;
+    }
+    setPdfUploading(true);
+    setPdfProgress(0);
+    try {
+      const record = await uploadMedia(file, {
+        kind: "pdf",
+        folder: "itineraries",
+        onProgress: setPdfProgress,
+      });
+      patch({
+        itineraryPdf: {
+          mediaKey: record.key,
+          name: record.filename ?? file.name,
+          url: record.url ?? "",
+          ...(record.contentType ? { contentType: record.contentType } : {}),
+          ...(record.size !== undefined ? { size: record.size } : {}),
+        },
+      });
+      toast.success("Itinerary PDF uploaded to Cloudflare R2", {
+        description: "Save the destination to link this PDF.",
+      });
+      void refreshMediaLibrary().catch(() => undefined);
+    } catch (error) {
+      toast.error("PDF upload failed", { description: errorMessage(error) });
+    } finally {
+      setPdfUploading(false);
+      setPdfProgress(null);
+    }
+  };
+
+  const save = async () => {
     const next: Record<string, string | null> = {
       name: d.name.trim() ? null : "Destination name is required.",
       slug: slugError(d.slug, others, isNew ? null : d.id),
       country: d.country.trim() ? null : "Country is required.",
       description: d.description.trim() ? null : "Add a short description.",
+      form: null,
     };
     setErrors(next);
     if (Object.values(next).some(Boolean)) return;
-    const record: Destination = { ...d, id: isNew ? uid("dest") : d.id, updatedAt: nowIso() };
-    const ok = saveDb(
-      (s) => ({
-        ...s,
-        destinations: isNew
-          ? [...s.destinations, record]
-          : s.destinations.map((x) => (x.id === record.id ? record : x)),
-      }),
-      isNew ? `${record.name} added` : `${record.name} saved`,
-    );
-    if (ok) onClose();
+    setSaving(true);
+    const record: Destination = { ...d, id: isNew ? d.slug : d.id, updatedAt: nowIso() };
+    try {
+      await onSubmit(initial.slug, record);
+      onClose();
+    } catch (error) {
+      const parsed = fieldErrors(
+        error,
+        ["name", "slug", "country", "description", "region", "mood", "bestTime"],
+        { blurb: "description", published: "status" },
+      );
+      setErrors({ ...next, ...parsed.fields, form: parsed.form });
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -328,20 +401,43 @@ function DestinationEditor({
           <SheetDescription>Fields marked * are required.</SheetDescription>
         </SheetHeader>
         <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+          {errors["form"] ? (
+            <p
+              role="alert"
+              className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive"
+            >
+              {errors["form"]}
+            </p>
+          ) : null}
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Destination name" htmlFor="d-name" required error={errors["name"]}>
               <Input
                 id="d-name"
                 value={d.name}
                 onChange={(e) =>
-                  patch(slugTouched ? { name: e.target.value } : { name: e.target.value, slug: slugify(e.target.value) })
+                  patch(
+                    slugTouched || slugLocked
+                      ? { name: e.target.value }
+                      : { name: e.target.value, slug: slugify(e.target.value) },
+                  )
                 }
               />
             </Field>
-            <Field label="Slug" htmlFor="d-slug" required error={errors["slug"]} hint="Used in the website address.">
+            <Field
+              label="Slug"
+              htmlFor="d-slug"
+              required
+              error={errors["slug"]}
+              hint={
+                slugLocked
+                  ? "Slugs can't be renamed after creation in the API."
+                  : "Used in the website address."
+              }
+            >
               <Input
                 id="d-slug"
                 value={d.slug}
+                disabled={slugLocked}
                 onChange={(e) => {
                   setSlugTouched(true);
                   patch({ slug: e.target.value });
@@ -382,29 +478,65 @@ function DestinationEditor({
             </div>
             {(d.itinerary ?? []).map((day, index) => (
               <div key={index} className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2">
-                <Field label="Day number"><Input type="number" min="1" value={day.day} onChange={(e) => patch({ itinerary: d.itinerary?.map((x, i) => i === index ? { ...x, day: Number(e.target.value) } : x) })} /></Field>
-                <Field label="Day title"><Input value={day.title} onChange={(e) => patch({ itinerary: d.itinerary?.map((x, i) => i === index ? { ...x, title: e.target.value } : x) })} /></Field>
-                <Field label="Description" className="sm:col-span-2"><Textarea rows={2} value={day.description} onChange={(e) => patch({ itinerary: d.itinerary?.map((x, i) => i === index ? { ...x, description: e.target.value } : x) })} /></Field>
-                <Field label="Activities"><Input value={day.activities} onChange={(e) => patch({ itinerary: d.itinerary?.map((x, i) => i === index ? { ...x, activities: e.target.value } : x) })} /></Field>
-                <Field label="Meals"><Input value={day.meals} onChange={(e) => patch({ itinerary: d.itinerary?.map((x, i) => i === index ? { ...x, meals: e.target.value } : x) })} /></Field>
-                <Field label="Accommodation"><Input value={day.accommodation} onChange={(e) => patch({ itinerary: d.itinerary?.map((x, i) => i === index ? { ...x, accommodation: e.target.value } : x) })} /></Field>
-                <div className="flex items-end justify-between gap-2"><Field label="Additional notes" className="flex-1"><Input value={day.notes} onChange={(e) => patch({ itinerary: d.itinerary?.map((x, i) => i === index ? { ...x, notes: e.target.value } : x) })} /></Field><Button type="button" variant="ghost" size="icon" className="text-destructive" aria-label={`Remove day ${day.day}`} onClick={() => patch({ itinerary: d.itinerary?.filter((_, i) => i !== index).map((x, i) => ({ ...x, day: i + 1 })) })}><Trash2 className="size-4" /></Button></div>
+                <Field label="Day number"><Input type="number" min="1" value={day.day} onChange={(e) => patch({ itinerary: (d.itinerary ?? []).map((x, i) => i === index ? { ...x, day: Number(e.target.value) } : x) })} /></Field>
+                <Field label="Day title"><Input value={day.title} onChange={(e) => patch({ itinerary: (d.itinerary ?? []).map((x, i) => i === index ? { ...x, title: e.target.value } : x) })} /></Field>
+                <Field label="Description" className="sm:col-span-2"><Textarea rows={2} value={day.description} onChange={(e) => patch({ itinerary: (d.itinerary ?? []).map((x, i) => i === index ? { ...x, description: e.target.value } : x) })} /></Field>
+                <Field label="Activities"><Input value={day.activities} onChange={(e) => patch({ itinerary: (d.itinerary ?? []).map((x, i) => i === index ? { ...x, activities: e.target.value } : x) })} /></Field>
+                <Field label="Meals"><Input value={day.meals} onChange={(e) => patch({ itinerary: (d.itinerary ?? []).map((x, i) => i === index ? { ...x, meals: e.target.value } : x) })} /></Field>
+                <Field label="Accommodation"><Input value={day.accommodation} onChange={(e) => patch({ itinerary: (d.itinerary ?? []).map((x, i) => i === index ? { ...x, accommodation: e.target.value } : x) })} /></Field>
+                <div className="flex items-end justify-between gap-2"><Field label="Additional notes" className="flex-1"><Input value={day.notes} onChange={(e) => patch({ itinerary: (d.itinerary ?? []).map((x, i) => i === index ? { ...x, notes: e.target.value } : x) })} /></Field><Button type="button" variant="ghost" size="icon" className="text-destructive" aria-label={`Remove day ${day.day}`} onClick={() => patch({ itinerary: (d.itinerary ?? []).filter((_, i) => i !== index).map((x, i) => ({ ...x, day: i + 1 })) })}><Trash2 className="size-4" /></Button></div>
               </div>
             ))}
             <div className="rounded-md border border-border p-3">
               <Field label="PDF itinerary">
-                {d.itineraryPdf ? <div className="flex items-center justify-between gap-2"><button type="button" className="truncate text-sm text-primary underline" onClick={() => { const win = window.open(d.itineraryPdf?.dataUrl, "_blank"); win?.focus(); }}>{d.itineraryPdf.name}</button><Button type="button" variant="ghost" size="sm" className="text-destructive" onClick={() => patch({ itineraryPdf: null })}>Remove PDF</Button></div> : null}
-                <Input type="file" accept="application/pdf" onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  if (file.type !== "application/pdf") { toast.error("Only PDF files are allowed"); return; }
-                  if (file.size > 5 * 1024 * 1024) { toast.error("PDF must be 5 MB or smaller"); return; }
-                  const reader = new FileReader();
-                  reader.onload = () => patch({ itineraryPdf: { name: file.name, dataUrl: String(reader.result) } });
-                  reader.readAsDataURL(file);
-                }} />
+                {d.itineraryPdf ? (
+                  <div className="flex items-center justify-between gap-2">
+                    {d.itineraryPdf.url ? (
+                      <a
+                        href={d.itineraryPdf.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="truncate text-sm text-primary underline"
+                      >
+                        {d.itineraryPdf.name}
+                      </a>
+                    ) : (
+                      <span className="truncate text-sm">{d.itineraryPdf.name}</span>
+                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={pdfUploading}
+                      className="text-destructive"
+                      onClick={() => patch({ itineraryPdf: null })}
+                    >
+                      Remove PDF
+                    </Button>
+                  </div>
+                ) : null}
+                <Input
+                  type="file"
+                  accept="application/pdf"
+                  disabled={pdfUploading}
+                  aria-label="Upload itinerary PDF"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file) void uploadItineraryPdf(file);
+                  }}
+                />
               </Field>
-              <p className="mt-1 text-xs text-muted-foreground">Demo/local PDF preview only; no server storage configured.</p>
+              {pdfUploading ? (
+                <p role="status" className="mt-1 text-xs text-muted-foreground">
+                  Uploading itinerary PDF to Cloudflare R2… {pdfProgress ?? 0}%
+                </p>
+              ) : null}
+              <p className="mt-1 text-xs text-muted-foreground">
+                {usingApi
+                  ? "PDFs upload straight to Cloudflare R2; the destination stores only the R2 media key."
+                  : "PDF uploads require the Dream Planet API with an admin sign-in. Nothing is saved in the browser."}
+              </p>
             </div>
           </section>
           <div className="flex items-center justify-between gap-4 rounded-lg border border-border px-4 py-3">
@@ -426,10 +558,12 @@ function DestinationEditor({
           </Field>
         </div>
         <SheetFooter className="border-t border-border px-6 py-4 sm:justify-end">
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
-          <Button onClick={save}>{isNew ? "Add destination" : "Save changes"}</Button>
+          <Button onClick={() => void save()} disabled={saving}>
+            {saving ? "Saving…" : isNew ? "Add destination" : "Save changes"}
+          </Button>
         </SheetFooter>
       </SheetContent>
     </Sheet>

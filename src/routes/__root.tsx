@@ -13,6 +13,7 @@ import { useEffect, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { Toaster } from "@/components/ui/sonner";
+import { siteMedia } from "@/lib/crm/seed-catalog";
 
 function NotFoundComponent() {
   return (
@@ -75,30 +76,34 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
 }
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
-  head: () => ({
-    // Each route sets its own title. No og:image here: every page would inherit it.
-    meta: [
-      { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Dream Planet CRM" },
-      { name: "description", content: "Admin panel for the Dream Planet travel agency website." },
-      { name: "robots", content: "noindex, nofollow" },
-      { property: "og:title", content: "Dream Planet CRM" },
-      { property: "og:description", content: "Admin panel for the Dream Planet travel agency website." },
-      { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
-    ],
-    links: [
-      { rel: "stylesheet", href: appCss },
-      { rel: "icon", type: "image/png", href: "/favicon.png" },
-      { rel: "preconnect", href: "https://fonts.googleapis.com" },
-      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
-      {
-        rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Manrope:wght@400;500;600;700&display=swap",
-      },
-    ],
-  }),
+  head: () => {
+    // The brand mark lives in Cloudflare R2 (same asset the website uses); no local favicon.
+    const iconUrl = siteMedia["logo"];
+    return {
+      // Each route sets its own title. No og:image here: every page would inherit it.
+      meta: [
+        { charSet: "utf-8" },
+        { name: "viewport", content: "width=device-width, initial-scale=1" },
+        { title: "Dream Planet CRM" },
+        { name: "description", content: "Admin panel for the Dream Planet travel agency website." },
+        { name: "robots", content: "noindex, nofollow" },
+        { property: "og:title", content: "Dream Planet CRM" },
+        { property: "og:description", content: "Admin panel for the Dream Planet travel agency website." },
+        { property: "og:type", content: "website" },
+        { name: "twitter:card", content: "summary" },
+      ],
+      links: [
+        { rel: "stylesheet", href: appCss },
+        ...(iconUrl ? [{ rel: "icon", type: "image/webp", href: iconUrl }] : []),
+        { rel: "preconnect", href: "https://fonts.googleapis.com" },
+        { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
+        {
+          rel: "stylesheet",
+          href: "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Manrope:wght@400;500;600;700&display=swap",
+        },
+      ],
+    };
+  },
   shellComponent: RootShell,
   component: RootComponent,
   notFoundComponent: NotFoundComponent,

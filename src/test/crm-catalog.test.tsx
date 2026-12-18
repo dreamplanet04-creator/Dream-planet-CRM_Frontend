@@ -1,0 +1,212 @@
+import { act, renderHook } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import {
+  useCitiesCatalog,
+  useDestinationsCatalog,
+  useEnquiriesCatalog,
+  useFormSettingsCatalog,
+  usePackagesCatalog,
+} from "@/lib/crm/catalog";
+import { createSeed } from "@/lib/crm/seed";
+import type { City, Destination, Enquiry, TravelPackage } from "@/lib/crm/types";
+
+// The test run has no VITE_FIREBASE_* env, so the catalog hooks stay in their
+// demo/local mode and never touch the network. These tests pin that contract:
+// reads come from the seed data and writes round-trip through the local store.
+describe("catalog hooks (demo mode)", () => {
+  it("serves destination seed data without loading or API errors", () => {
+    const { result } = renderHook(() => useDestinationsCatalog());
+
+    expect(result.current.usingApi).toBe(false);
+    expect(result.current.loading).toBe(false);
+    expect(result.current.error).toBeNull();
+    expect(result.current.items.length).toBeGreaterThan(0);
+  });
+
+  it("creates, publishes, renames and deletes a destination", async () => {
+    const { result } = renderHook(() => useDestinationsCatalog());
+    const template = result.current.items[0]!;
+    const draft: Destination = {
+      ...template,
+      id: "",
+      slug: "test-destination",
+      name: "Test Destination",
+      status: "draft",
+    };
+
+    await act(async () => {
+      await result.current.create(draft);
+    });
+    const created = result.current.items.find((d) => d.slug === "test-destination");
+    expect(created?.id).toBeTruthy();
+    expect(created?.status).toBe("draft");
+
+    await act(async () => {
+      await result.current.setPublished("test-destination", true);
+    });
+    const published = result.current.items.find((d) => d.slug === "test-destination");
+    expect(published?.status).toBe("published");
+
+    await act(async () => {
+      await result.current.update("test-destination", {
+        ...published!,
+        slug: "test-destination-renamed",
+        name: "Renamed Destination",
+      });
+    });
+    expect(result.current.items.some((d) => d.slug === "test-destination-renamed")).toBe(true);
+    expect(result.current.items.some((d) => d.slug === "test-destination")).toBe(false);
+
+    await act(async () => {
+      await result.current.remove("test-destination-renamed");
+    });
+    expect(result.current.items.some((d) => d.slug === "test-destination-renamed")).toBe(false);
+  });
+
+  it("creates, renames and deletes a package", async () => {
+    const { result } = renderHook(() => usePackagesCatalog());
+    const template = result.current.items[0]!;
+    const draft: TravelPackage = {
+      ...template,
+      id: "",
+      slug: "test-package",
+      title: "Test Package",
+    };
+
+    await act(async () => {
+      await result.current.create(draft);
+    });
+    const created = result.current.items.find((p) => p.slug === "test-package");
+    expect(created?.id).toBeTruthy();
+    expect(created?.id).not.toBe(template.id);
+
+    await act(async () => {
+      await result.current.update({ ...created!, title: "Renamed Package" });
+    });
+    const renamed = result.current.items.find((p) => p.id === created!.id);
+    expect(renamed?.title).toBe("Renamed Package");
+
+    await act(async () => {
+      await result.current.remove(created!.id);
+    });
+    expect(result.current.items.some((p) => p.id === created!.id)).toBe(false);
+  });
+
+  it("activates and deletes a departure city by slug", async () => {
+    const { result } = renderHook(() => useCitiesCatalog());
+    const template = result.current.items[0]!;
+    const draft: City = {
+      ...template,
+      id: "",
+      slug: "test-city",
+      name: "Test City",
+      code: "TST",
+      active: false,
+    };
+
+    await act(async () => {
+      await result.current.create(draft);
+    });
+    const created = result.current.items.find((c) => c.slug === "test-city");
+    expect(created?.id).toBeTruthy();
+    expect(created?.active).toBe(false);
+
+    await act(async () => {
+      await result.current.setActive("test-city", true);
+    });
+    expect(result.current.items.find((c) => c.slug === "test-city")?.active).toBe(true);
+
+    await act(async () => {
+      await result.current.remove("test-city");
+    });
+    expect(result.current.items.some((c) => c.slug === "test-city")).toBe(false);
+  });
+
+  it("creates, updates, re-statuses and deletes an enquiry", async () => {
+    const { result } = renderHook(() => useEnquiriesCatalog());
+    expect(result.current.usingApi).toBe(false);
+    expect(result.current.loading).toBe(false);
+    expect(result.current.error).toBeNull();
+    expect(result.current.items.length).toBeGreaterThan(0);
+
+    const template = result.current.items[0]!;
+    const draft: Enquiry = {
+      ...template,
+      id: "",
+      sample: false,
+      type: "Custom trip",
+      name: "Test Traveller",
+      phone: "+91 90000 00000",
+      status: "New",
+      notes: [],
+      followUpDate: "",
+    };
+
+    await act(async () => {
+      await result.current.create(draft);
+    });
+    const created = result.current.items.find((e) => e.name === "Test Traveller");
+    expect(created?.id).toBeTruthy();
+    expect(created?.status).toBe("New");
+
+    await act(async () => {
+      await result.current.update({ ...created!, message: "Updated message" });
+    });
+    expect(result.current.items.find((e) => e.id === created!.id)?.message).toBe("Updated message");
+
+    await act(async () => {
+      await result.current.setStatus(created!.id, "Converted");
+    });
+    expect(result.current.items.find((e) => e.id === created!.id)?.status).toBe("Converted");
+
+    await act(async () => {
+      await result.current.remove(created!.id);
+    });
+    expect(result.current.items.some((e) => e.id === created!.id)).toBe(false);
+  });
+
+  it("updates, deactivates, creates and restores form settings", async () => {
+    const { result } = renderHook(() => useFormSettingsCatalog());
+    expect(result.current.usingApi).toBe(false);
+    expect(result.current.loading).toBe(false);
+    expect(result.current.error).toBeNull();
+    expect(result.current.items.length).toBeGreaterThan(0);
+
+    const general = result.current.items.find((form) => form.id === "general")!;
+    expect(general.active).toBe(true);
+
+    await act(async () => {
+      await result.current.update({
+        ...general,
+        heading: "Plan with us",
+        active: false,
+        fields: general.fields.map((field) =>
+          field.key === "name" ? { ...field, label: "Full name" } : field,
+        ),
+      });
+    });
+    const updated = result.current.items.find((form) => form.id === "general");
+    expect(updated?.heading).toBe("Plan with us");
+    expect(updated?.active).toBe(false);
+    expect(updated?.fields.find((field) => field.key === "name")?.label).toBe("Full name");
+
+    await act(async () => {
+      await result.current.restoreDefaults(createSeed().forms);
+    });
+    const restored = result.current.items.find((form) => form.id === "general");
+    expect(restored?.heading).not.toBe("Plan with us");
+    expect(restored?.active).toBe(true);
+    expect(restored?.fields.find((field) => field.key === "name")?.label).toBe("Name");
+
+    await act(async () => {
+      await result.current.create({
+        ...restored!,
+        id: "custom-form",
+        name: "Custom form",
+        fields: restored!.fields.slice(0, 1),
+      });
+    });
+    expect(result.current.items.some((form) => form.id === "custom-form")).toBe(true);
+  });
+});

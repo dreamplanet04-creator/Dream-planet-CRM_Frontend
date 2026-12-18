@@ -1,6 +1,5 @@
 import {
   Building2,
-  FileText,
   Images,
   Inbox,
   LayoutDashboard,
@@ -9,7 +8,6 @@ import {
   PlaneTakeoff,
   Settings,
   SlidersHorizontal,
-  Sparkles,
   Star,
   BadgeIndianRupee,
   ClipboardCheck,
@@ -26,13 +24,11 @@ export const navGroups = [
       { title: "Destinations", to: "/destinations", icon: Map },
       { title: "Packages", to: "/packages", icon: Package },
       { title: "Departure Cities", to: "/departure-cities", icon: PlaneTakeoff },
-      { title: "Experiences", to: "/experiences", icon: Sparkles },
     ],
   },
   {
     label: "Website Management",
     items: [
-      { title: "Website Content", to: "/website-content", icon: FileText },
       { title: "Media Library", to: "/media", icon: Images },
       { title: "Form Settings", to: "/form-settings", icon: SlidersHorizontal },
     ],

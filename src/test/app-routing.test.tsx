@@ -22,8 +22,6 @@ describe("App routing", () => {
       "/destinations",
       "/packages",
       "/departure-cities",
-      "/experiences",
-      "/website-content",
       "/media",
       "/form-settings",
       "/enquiries",
@@ -38,6 +36,15 @@ describe("App routing", () => {
 
     for (const path of paths) {
       expect(router.matchRoutes(path).at(-1)?.routeId).not.toBe(rootRouteId);
+    }
+  });
+
+  it("no longer matches the removed Experiences and Website Content modules", () => {
+    const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
+
+    for (const path of ["/experiences", "/website-content", "/website-content/home"]) {
+      const matches = router.matchRoutes(path);
+      expect(matches.at(-1)?.routeId ?? rootRouteId).toBe(rootRouteId);
     }
   });
 });

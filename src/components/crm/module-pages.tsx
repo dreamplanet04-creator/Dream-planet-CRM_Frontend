@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { BarChart3, Download, ExternalLink, FileText, Grid2X2, Image as ImageIcon, List, Plus, Printer, Search, Upload } from "lucide-react";
+import { BarChart3, Download, FileText, Grid2X2, List, Plus, Printer, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
 
@@ -9,206 +9,229 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { ConfirmDialog, Field, PageHeader, Panel, SearchInput, StatusBadge } from "./ui";
+import { CatalogErrorState, CatalogLoading } from "./catalog-status";
+import { MediaUploadDialog } from "./media-upload";
+import { ConfirmDialog, Field, PageHeader, Panel, RemoteImage, SearchInput, StatusBadge } from "./ui";
+import type { ApiMediaRecord } from "@/lib/crm/api-catalog";
 import { formatINR } from "@/lib/crm/format";
 import { uid } from "@/lib/crm/format";
 import { crmHead } from "@/lib/crm/head";
+import {
+  formatFileSize,
+  isPdfMediaRecord,
+  mediaDisplayName,
+  useMediaLibrary,
+} from "@/lib/crm/media";
 import { saveDb, useDb } from "@/lib/crm/store";
 import type { ConfirmedClient, PaymentRecord, SaleRecord, TravelPackage } from "@/lib/crm/types";
-import { createSeed } from "@/lib/crm/seed";
+
+export { FormSettingsPage } from "./form-settings";
 
 export const moduleHead = (title: string, description: string) => crmHead(title, description);
 
-export function WebsiteContentPage() {
-  const db = useDb();
-  const [active, setActive] = useState(db.pages.find((p) => p.kind === "page")?.id ?? db.pages[0]?.id);
-  const page = db.pages.find((p) => p.id === active);
-  const [draft, setDraft] = useState<Record<string, string | string[]>>({});
-  const getField = (key: string, fallback: string | string[]) => draft[key] ?? fallback;
-  const savePage = () => {
-    if (!page) return;
-    saveDb((s) => ({
-      ...s,
-      pages: s.pages.map((p) => p.id !== page.id ? p : {
-        ...p,
-        updatedAt: new Date().toISOString(),
-        sections: p.sections.map((section) => ({
-          ...section,
-          fields: section.fields.map((field) => {
-            if (field.type === "items" || field.type === "images" || field.type === "destinations" || field.type === "packages") return field;
-            const key = `${section.id}.${field.key}`;
-            return { ...field, value: getField(key, field.value) as string };
-          }),
-        })),
-      }),
-    }), "Website page saved");
-    setDraft({});
-  };
-  const restorePage = () => {
-    if (!page) return;
-    const original = createSeed().pages.find((p) => p.id === page.id);
-    if (!original) return;
-    saveDb((s) => ({ ...s, pages: s.pages.map((p) => p.id === page.id ? original : p) }), "Default demo content restored");
-    setDraft({});
-  };
-  return (
-    <div>
-      <PageHeader title="Website Content" description="Edit the fixed website sections. Layout and section order are managed by the site, not here." />
-      <div className="grid gap-5 lg:grid-cols-[220px_minmax(0,1fr)]">
-        <Panel title="Website pages" bodyClassName="p-2">
-          <div className="space-y-1">
-            {db.pages.filter((p) => p.kind === "page").map((p) => (
-              <button key={p.id} onClick={() => setActive(p.id)} className={`w-full rounded-lg px-3 py-2 text-left text-sm ${active === p.id ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}>
-                {p.name}
-              </button>
-            ))}
-          </div>
-        </Panel>
-        {page ? (
-          <Panel title={page.name} description={page.path}>
-            <div className="space-y-5">
-              {page.sections.map((section) => (
-                <fieldset key={section.id} className="rounded-lg border border-border p-4">
-                  <legend className="px-2 text-sm font-semibold">{section.name}</legend>
-                  <div className="grid gap-3 md:grid-cols-2">
-                    {section.fields.filter((f) => f.type !== "items" && f.type !== "images" && f.type !== "destinations" && f.type !== "packages").map((field) => (
-                      <label key={field.key} className="space-y-1.5 text-xs font-semibold">
-                        {field.label}
-                        {field.type === "textarea" ? (
-                          <textarea className="min-h-24 w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-normal" value={String(getField(`${section.id}.${field.key}`, field.value))} onChange={(e) => setDraft((d) => ({ ...d, [`${section.id}.${field.key}`]: e.target.value }))} />
-                        ) : (
-                          <Input value={String(getField(`${section.id}.${field.key}`, field.value))} onChange={(e) => setDraft((d) => ({ ...d, [`${section.id}.${field.key}`]: e.target.value }))} />
-                        )}
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
-              ))}
-              <div className="flex justify-end">
-                <Button variant="outline" onClick={restorePage}>Restore default</Button>
-                <Button onClick={savePage}>Save page</Button>
-              </div>
-            </div>
-          </Panel>
-        ) : <Panel><div className="py-12 text-center text-sm text-muted-foreground">Select a page to edit.</div></Panel>}
-      </div>
-    </div>
-  );
-}
-
 export function MediaLibraryPage() {
-  const db = useDb();
+  const media = useMediaLibrary();
   const [view, setView] = useState<"grid" | "list">("grid");
   const [query, setQuery] = useState("");
   const [folder, setFolder] = useState("all");
-  const [deleting, setDeleting] = useState<any | null>(null);
-  const items = db.media.filter((m) => m.name.toLowerCase().includes(query.toLowerCase()));
-  const filtered = items.filter((m) => folder === "all" || m.folder === folder);
-  const upload = (file: File | undefined) => {
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      toast.error("Choose an image file");
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      toast.error("Image is larger than 2 MB", { description: "Use a smaller demo image to keep browser storage reliable." });
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const url = String(reader.result ?? "");
-      if (!saveDb((s) => ({
-        ...s,
-        media: [...s.media, {
-          id: uid("media"), name: file.name, url, format: (file.type.split("/")[1] ?? "IMAGE").toUpperCase(),
-          folder: "demo uploads", addedAt: new Date().toISOString(),
-        }],
-      }), "Demo image added")) return;
-    };
-    reader.readAsDataURL(file);
+  const [type, setType] = useState<"all" | "image" | "pdf">("all");
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const folderOf = (record: ApiMediaRecord) => {
+    const parent = record.objectKey.split("/").slice(0, -1).join("/");
+    return parent || "—";
   };
-  return (
-    <div>
-      <PageHeader title="Media Library" description="Browse demo media records. Uploads are saved locally until an R2 integration is configured.">
-        <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-input px-3 py-2 text-sm font-medium hover:bg-accent">
-          <Upload className="size-4" />
-          Upload local image
-          <input type="file" accept="image/*" className="hidden" onChange={(e) => upload(e.target.files?.[0])} />
-        </label>
-      </PageHeader>
-      <div className="mb-4 flex items-center gap-2">
-        <SearchInput value={query} onChange={setQuery} placeholder="Search media" />
-        <Select value={folder} onValueChange={setFolder}><SelectTrigger aria-label="Media folder" className="w-44"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All folders</SelectItem>{[...new Set(db.media.map((m) => m.folder))].map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}</SelectContent></Select>
-        <div className="ml-auto flex rounded-md border border-border p-1">
-          <Button variant={view === "grid" ? "secondary" : "ghost"} size="icon" onClick={() => setView("grid")} aria-label="Grid view"><Grid2X2 className="size-4" /></Button>
-          <Button variant={view === "list" ? "secondary" : "ghost"} size="icon" onClick={() => setView("list")} aria-label="List view"><List className="size-4" /></Button>
-        </div>
-      </div>
-      {view === "grid" ? (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {filtered.map((m) => (
-            <article key={m.id} className="overflow-hidden rounded-xl border border-border bg-card">
-              {m.url ? <img src={m.url} alt="" className="h-40 w-full object-cover" /> : <div className="flex h-40 items-center justify-center bg-muted"><ImageIcon /></div>}
-              <div className="p-3"><p className="truncate text-sm font-semibold">{m.name}</p><p className="mt-1 text-xs text-muted-foreground">{m.format} · {m.folder}</p><Button variant="ghost" size="sm" className="mt-2 px-0 text-destructive" onClick={() => setDeleting(m)}>Delete</Button></div>
-            </article>
-          ))}
-        </div>
-      ) : (
-        <div className="overflow-hidden rounded-xl border border-border bg-card">
-          <Table><TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Format</TableHead><TableHead>Folder</TableHead><TableHead>Actions</TableHead></TableRow></TableHeader><TableBody>{filtered.map((m) => <TableRow key={m.id}><TableCell className="font-medium">{m.name}</TableCell><TableCell>{m.format}</TableCell><TableCell>{m.folder}</TableCell><TableCell><Button variant="ghost" size="sm" className="text-destructive" onClick={() => setDeleting(m)}>Delete</Button></TableCell></TableRow>)}</TableBody></Table>
-        </div>
-      )}
-      <p className="mt-4 text-xs text-muted-foreground">Local demo storage only; no Cloudflare R2 integration is configured.</p>
-      <ConfirmDialog open={deleting !== null} onOpenChange={(open) => !open && setDeleting(null)} title={`Delete ${deleting?.name ?? "media"}?`} description="This removes the local demo media record." confirmLabel="Delete media" onConfirm={() => {
-        if (!deleting) return;
-        saveDb((s) => ({ ...s, media: s.media.filter((m) => m.id !== deleting.id) }), "Media deleted");
-        setDeleting(null);
-      }} />
-    </div>
-  );
-}
-
-export function FormSettingsPage() {
-  const db = useDb();
-  const [active, setActive] = useState(db.forms[0]?.id);
-  const form = db.forms.find((f) => f.id === active);
-  const [draft, setDraft] = useState<any>(null);
-  const current = draft?.id === active ? draft : form;
-  const patchField = (key: string, patch: Record<string, unknown>) => setDraft({
-    ...(draft?.id === active ? draft : form),
-    fields: (draft?.id === active ? draft.fields : form?.fields ?? []).map((field: any) =>
-      field.key === key ? { ...field, ...patch } : field),
+  const folders = [...new Set(media.records.map((record) => folderOf(record)))];
+  const needle = query.trim().toLowerCase();
+  const filtered = media.records.filter((record) => {
+    const pdf = isPdfMediaRecord(record);
+    return (
+      `${record.key} ${record.objectKey} ${record.filename ?? ""}`.toLowerCase().includes(needle) &&
+      (folder === "all" || folderOf(record) === folder) &&
+      (type === "all" || (type === "pdf" ? pdf : !pdf))
+    );
   });
-  const save = () => {
-    if (!current) return;
-    saveDb((s) => ({ ...s, forms: s.forms.map((f) => f.id === current.id ? current : f) }), "Form settings saved");
-    setDraft(null);
-  };
-  const restore = () => {
-    const original = createSeed().forms.find((f) => f.id === active);
-    if (!original) return;
-    saveDb((s) => ({ ...s, forms: s.forms.map((f) => f.id === original.id ? original : f) }), "Form defaults restored");
-    setDraft(null);
-  };
+  const metaOf = (record: ApiMediaRecord) =>
+    [record.contentType, formatFileSize(record.size)]
+      .filter((part): part is string => typeof part === "string" && part.length > 0)
+      .join(" · ");
   return (
     <div>
-      <PageHeader title="Form Settings" description="Configure the fixed fields and submission settings used by each website form." />
-      <div className="grid gap-5 lg:grid-cols-[220px_minmax(0,1fr)]">
-        <Panel title="Forms" bodyClassName="p-2">
-          {db.forms.map((f) => <button key={f.id} onClick={() => setActive(f.id)} className={`mb-1 w-full rounded-lg px-3 py-2 text-left text-sm ${active === f.id ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}>{f.name}</button>)}
-        </Panel>
-        {current ? <Panel title={current.name} description={current.usedOn}>
-          <div className="grid gap-4 md:grid-cols-2">
-            <label className="space-y-1 text-xs font-semibold">Heading<Input value={current.heading} onChange={(e) => setDraft({ ...current, heading: e.target.value })} /></label>
-            <label className="space-y-1 text-xs font-semibold">Submit label<Input value={current.submitLabel} onChange={(e) => setDraft({ ...current, submitLabel: e.target.value })} /></label>
-            <label className="space-y-1 text-xs font-semibold md:col-span-2">Success message<Input value={current.successMessage} onChange={(e) => setDraft({ ...current, successMessage: e.target.value })} /></label>
-          </div>
-          <div className="mt-5 overflow-hidden rounded-lg border border-border">
-            <Table><TableHeader><TableRow><TableHead>Field</TableHead><TableHead>Label</TableHead><TableHead>Placeholder</TableHead><TableHead>Required</TableHead></TableRow></TableHeader><TableBody>{current.fields.map((f: any) => <TableRow key={f.key}><TableCell>{f.key}</TableCell><TableCell><Input value={f.label} onChange={(e) => patchField(f.key, { label: e.target.value })} /></TableCell><TableCell><Input value={f.placeholder} onChange={(e) => patchField(f.key, { placeholder: e.target.value })} /></TableCell><TableCell><input type="checkbox" checked={f.required} onChange={(e) => patchField(f.key, { required: e.target.checked })} /></TableCell></TableRow>)}</TableBody></Table>
-          </div>
-          <div className="mt-5 flex justify-end gap-2"><Button variant="outline" onClick={restore}>Restore defaults</Button><Button onClick={save}>Save settings</Button></div>
-        </Panel> : null}
+      <PageHeader
+        title="Media Library"
+        description="Every image and PDF the CRM manages is stored in Cloudflare R2. Records are read from the Dream Planet media API, which resolves each key to its R2 public URL."
+      >
+        <Button onClick={() => setUploadOpen(true)}>
+          <Upload className="size-4" />
+          Upload
+        </Button>
+      </PageHeader>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <SearchInput
+          value={query}
+          onChange={setQuery}
+          placeholder="Search media by key, file name or object key"
+        />
+        <Select
+          value={type}
+          onValueChange={(value) => setType(value === "image" || value === "pdf" ? value : "all")}
+        >
+          <SelectTrigger aria-label="Media type" className="w-40">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All types</SelectItem>
+            <SelectItem value="image">Images</SelectItem>
+            <SelectItem value="pdf">PDFs</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={folder} onValueChange={setFolder}>
+          <SelectTrigger aria-label="Media folder" className="w-52">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All folders</SelectItem>
+            {folders.map((name) => (
+              <SelectItem key={name} value={name}>
+                {name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <div className="ml-auto flex rounded-md border border-border p-1">
+          <Button variant={view === "grid" ? "secondary" : "ghost"} size="icon" onClick={() => setView("grid")} aria-label="Grid view">
+            <Grid2X2 className="size-4" />
+          </Button>
+          <Button variant={view === "list" ? "secondary" : "ghost"} size="icon" onClick={() => setView("list")} aria-label="List view">
+            <List className="size-4" />
+          </Button>
+        </div>
       </div>
+      <div className="overflow-hidden rounded-xl border border-border bg-card">
+        {media.loading ? (
+          <CatalogLoading label="media" />
+        ) : media.error ? (
+          <CatalogErrorState
+            title="Media couldn't be loaded"
+            message={media.error}
+            onRetry={media.reload}
+          />
+        ) : filtered.length === 0 ? (
+          <p className="px-6 py-16 text-center text-sm text-muted-foreground">
+            {media.records.length === 0
+              ? "No media records exist in the Dream Planet media API yet."
+              : "No media matches the current search or folder."}
+          </p>
+        ) : view === "grid" ? (
+          <div className="grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {filtered.map((record) => {
+              const pdf = isPdfMediaRecord(record);
+              const meta = metaOf(record);
+              return (
+                <article
+                  key={record.key}
+                  className="overflow-hidden rounded-xl border border-border bg-card"
+                >
+                  {pdf ? (
+                    <div className="flex h-40 w-full flex-col items-center justify-center gap-2 bg-muted/60 px-4 text-center">
+                      <FileText className="size-8 text-muted-foreground" />
+                      <span className="w-full truncate text-sm font-medium text-foreground">
+                        {mediaDisplayName(record)}
+                      </span>
+                      <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                        PDF document
+                      </span>
+                    </div>
+                  ) : (
+                    <RemoteImage
+                      src={record.url ?? ""}
+                      alt={record.key}
+                      className="h-40 w-full bg-muted object-cover"
+                    />
+                  )}
+                  <div className="p-3">
+                    <p className="truncate text-sm font-semibold">
+                      {pdf ? mediaDisplayName(record) : record.key}
+                    </p>
+                    <p className="mt-1 truncate text-xs text-muted-foreground">{record.objectKey}</p>
+                    {meta ? (
+                      <p className="mt-1 truncate text-xs text-muted-foreground">{meta}</p>
+                    ) : null}
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <StatusBadge tone={record.url ? "success" : "warning"}>
+                        {record.url ? "R2 URL ready" : "No R2 URL"}
+                      </StatusBadge>
+                      {record.url ? (
+                        <a
+                          href={record.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="shrink-0 text-xs font-medium text-primary underline"
+                        >
+                          {pdf ? "Open PDF" : "Open image"}
+                        </a>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">
+                          {record.published === false ? "Draft" : "Published"}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Key</TableHead>
+                <TableHead>File</TableHead>
+                <TableHead>Type</TableHead>
+                <TableHead>Folder</TableHead>
+                <TableHead>R2</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filtered.map((record) => {
+                const pdf = isPdfMediaRecord(record);
+                return (
+                  <TableRow key={record.key}>
+                    <TableCell className="font-medium">{record.key}</TableCell>
+                    <TableCell className="max-w-56 truncate text-xs">
+                      {pdf ? mediaDisplayName(record) : record.objectKey}
+                    </TableCell>
+                    <TableCell>
+                      <StatusBadge tone={pdf ? "info" : "neutral"}>
+                        {pdf ? "PDF" : "Image"}
+                      </StatusBadge>
+                    </TableCell>
+                    <TableCell className="text-xs">{folderOf(record)}</TableCell>
+                    <TableCell>
+                      {record.url ? (
+                        <a
+                          href={record.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-xs font-medium text-primary underline"
+                        >
+                          {pdf ? "Open PDF" : "Open image"}
+                        </a>
+                      ) : (
+                        <StatusBadge tone="warning">No R2 URL</StatusBadge>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        )}
+      </div>
+      <p className="mt-4 text-xs text-muted-foreground">
+        Images and PDFs are uploaded straight to Cloudflare R2 through the secure backend; Firestore
+        stores only the media key and metadata, and nothing is kept in browser storage.
+      </p>
+      <MediaUploadDialog open={uploadOpen} onOpenChange={setUploadOpen} />
     </div>
   );
 }

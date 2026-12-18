@@ -12,10 +12,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { useDb } from "@/lib/crm/store";
+import { isPdfMediaRecord, useMediaLibrary } from "@/lib/crm/media";
 import { cn } from "@/lib/utils";
 
-import { SearchInput } from "./ui";
+import { RemoteImage, SearchInput } from "./ui";
 
 function move<T>(list: T[], from: number, to: number): T[] {
   if (to < 0 || to >= list.length) return list;
@@ -212,7 +212,10 @@ export function PairListEditor({
   );
 }
 
-/** Pick an image from the media library (demo: existing website images only). */
+/**
+ * Pick an image from the Cloudflare R2 media library. Choices come from the
+ * backend `/crm/media` records, so only R2-hosted images can be selected.
+ */
 export function MediaPickerDialog({
   open,
   onOpenChange,
@@ -222,50 +225,75 @@ export function MediaPickerDialog({
   onOpenChange: (open: boolean) => void;
   onSelect: (url: string) => void;
 }) {
-  const { media } = useDb();
+  const media = useMediaLibrary();
   const [q, setQ] = useState("");
-  const shown = useMemo(
-    () => media.filter((m) => m.name.toLowerCase().includes(q.trim().toLowerCase())),
-    [media, q],
+  const available = useMemo(
+    () =>
+      media.records.filter(
+        (record) =>
+          typeof record.url === "string" && record.url.length > 0 && !isPdfMediaRecord(record),
+      ),
+    [media.records],
   );
+  const shown = useMemo(() => {
+    const query = q.trim().toLowerCase();
+    return available.filter((record) =>
+      `${record.key} ${record.objectKey}`.toLowerCase().includes(query),
+    );
+  }, [available, q]);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-3xl">
         <DialogHeader>
           <DialogTitle>Select an image</DialogTitle>
           <DialogDescription>
-            Choose from the media library. Uploading new files is not connected in this demo.
+            Choose an image stored in Cloudflare R2. New files must be uploaded through the secure
+            backend R2 upload flow; the CRM never keeps image files in the browser.
           </DialogDescription>
         </DialogHeader>
-        <SearchInput value={q} onChange={setQ} placeholder="Search by filename" />
-        <div className="grid max-h-[55vh] grid-cols-2 gap-3 overflow-y-auto pr-1 sm:grid-cols-4">
-          {shown.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => {
-                onSelect(m.url);
-                onOpenChange(false);
-              }}
-              className="group overflow-hidden rounded-lg border border-border bg-card text-left transition hover:border-primary focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <img
-                src={m.url}
-                alt={m.name}
-                loading="lazy"
-                className="aspect-4/3 w-full bg-muted object-cover"
-              />
-              <span className="block truncate px-2 py-1.5 text-xs text-muted-foreground group-hover:text-foreground">
-                {m.name}
-              </span>
-            </button>
-          ))}
-          {shown.length === 0 ? (
-            <p className="col-span-full py-10 text-center text-sm text-muted-foreground">
-              No images match “{q}”.
+        <SearchInput value={q} onChange={setQ} placeholder="Search by media key or object key" />
+        {media.error ? (
+          <div className="flex flex-col items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-4 text-center">
+            <p role="alert" className="text-sm font-medium text-destructive">
+              Couldn't load the R2 media library: {media.error}
             </p>
-          ) : null}
-        </div>
+            <Button type="button" variant="outline" size="sm" onClick={media.reload}>
+              Retry
+            </Button>
+          </div>
+        ) : media.loading ? (
+          <p role="status" className="py-10 text-center text-sm text-muted-foreground">
+            Loading R2 media…
+          </p>
+        ) : (
+          <div className="grid max-h-[55vh] grid-cols-2 gap-3 overflow-y-auto pr-1 sm:grid-cols-4">
+            {shown.map((record) => (
+              <button
+                key={record.key}
+                type="button"
+                onClick={() => {
+                  onSelect(record.url ?? "");
+                  onOpenChange(false);
+                }}
+                className="group overflow-hidden rounded-lg border border-border bg-card text-left transition hover:border-primary focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <RemoteImage
+                  src={record.url ?? ""}
+                  alt={record.key}
+                  className="aspect-4/3 w-full bg-muted object-cover"
+                />
+                <span className="block truncate px-2 py-1.5 text-xs text-muted-foreground group-hover:text-foreground">
+                  {record.key}
+                </span>
+              </button>
+            ))}
+            {shown.length === 0 ? (
+              <p className="col-span-full py-10 text-center text-sm text-muted-foreground">
+                No R2 media matches “{q}”.
+              </p>
+            ) : null}
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -281,20 +309,19 @@ export function ImageField({
   alt: string;
 }) {
   const [open, setOpen] = useState(false);
+  const placeholder = (
+    <div className="flex aspect-video w-full items-center justify-center rounded-lg border border-dashed border-border bg-muted text-muted-foreground sm:w-56">
+      <ImageIcon className="size-6" />
+    </div>
+  );
   return (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-      {value ? (
-        <img
-          src={value}
-          alt={alt}
-          loading="lazy"
-          className="aspect-video w-full rounded-lg border border-border bg-muted object-cover sm:w-56"
-        />
-      ) : (
-        <div className="flex aspect-video w-full items-center justify-center rounded-lg border border-dashed border-border bg-muted text-muted-foreground sm:w-56">
-          <ImageIcon className="size-6" />
-        </div>
-      )}
+      <RemoteImage
+        src={value}
+        alt={alt}
+        className="aspect-video w-full rounded-lg border border-border bg-muted object-cover sm:w-56"
+        fallback={placeholder}
+      />
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
           <ImagePlus className="size-4" />
@@ -324,8 +351,15 @@ export function GalleryField({
     <div>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
         {value.map((url, i) => (
-          <div key={`${url}-${i}`} className="overflow-hidden rounded-lg border border-border bg-card">
-            <img src={url} alt={`Image ${i + 1}`} loading="lazy" className="aspect-4/3 w-full bg-muted object-cover" />
+          <div
+            key={`${url}-${i}`}
+            className="overflow-hidden rounded-lg border border-border bg-card"
+          >
+            <RemoteImage
+              src={url}
+              alt={`Image ${i + 1}`}
+              className="aspect-4/3 w-full bg-muted object-cover"
+            />
             <div className="flex items-center justify-between px-1 py-0.5">
               <span className="pl-1.5 text-xs text-muted-foreground">{i + 1}</span>
               <RowTools
@@ -347,7 +381,11 @@ export function GalleryField({
           Add image
         </button>
       </div>
-      <MediaPickerDialog open={open} onOpenChange={setOpen} onSelect={(url) => onChange([...value, url])} />
+      <MediaPickerDialog
+        open={open}
+        onOpenChange={setOpen}
+        onSelect={(url) => onChange([...value, url])}
+      />
     </div>
   );
 }
@@ -382,7 +420,9 @@ export function CheckList({
               }
             />
             <span className="min-w-0 flex-1 truncate font-medium text-foreground">{o.label}</span>
-            {o.hint ? <span className="shrink-0 text-xs text-muted-foreground">{o.hint}</span> : null}
+            {o.hint ? (
+              <span className="shrink-0 text-xs text-muted-foreground">{o.hint}</span>
+            ) : null}
           </label>
         );
       })}

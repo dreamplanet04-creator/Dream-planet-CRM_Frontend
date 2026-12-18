@@ -1,5 +1,14 @@
-import type { ReactNode } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  ImageOff,
+  Search,
+  X,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -130,7 +139,7 @@ export function Field({
 }: {
   label: string;
   htmlFor?: string;
-  hint?: string;
+  hint?: string | undefined;
   error?: string | null | undefined;
   required?: boolean;
   children: ReactNode;
@@ -320,19 +329,66 @@ export function EmptyState({
   );
 }
 
-export function Thumb({ src, alt, className }: { src: string; alt: string; className?: string }) {
-  return src ? (
+/**
+ * Image that is always loaded from a Cloudflare R2 URL (never a local asset).
+ * Missing URLs and failed loads render a clean placeholder instead of a broken
+ * image or a local fallback.
+ */
+export function RemoteImage({
+  src,
+  alt,
+  className,
+  loading = "lazy",
+  fallback,
+}: {
+  src: string;
+  alt: string;
+  className?: string;
+  loading?: "lazy" | "eager";
+  /** Placeholder node; pass `null` to render nothing. Defaults to an icon placeholder. */
+  fallback?: ReactNode;
+}) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (!src || failed) {
+    if (fallback !== undefined) return <>{fallback}</>;
+    return (
+      <div
+        aria-hidden
+        className={cn("flex items-center justify-center bg-muted text-muted-foreground", className)}
+      >
+        <ImageOff className="size-5 opacity-60" />
+      </div>
+    );
+  }
+
+  return (
     <img
       src={src}
       alt={alt}
-      loading="lazy"
+      loading={loading}
       decoding="async"
-      className={cn("size-11 shrink-0 rounded-lg border border-border bg-muted object-cover", className)}
+      className={className}
+      onError={() => setFailed(true)}
     />
-  ) : (
-    <div
-      aria-hidden
-      className={cn("size-11 shrink-0 rounded-lg border border-dashed border-border bg-muted", className)}
+  );
+}
+
+export function Thumb({ src, alt, className }: { src: string; alt: string; className?: string }) {
+  return (
+    <RemoteImage
+      src={src}
+      alt={alt}
+      className={cn("size-11 shrink-0 rounded-lg border border-border bg-muted object-cover", className)}
+      fallback={
+        <div
+          aria-hidden
+          className={cn("size-11 shrink-0 rounded-lg border border-dashed border-border bg-muted", className)}
+        />
+      }
     />
   );
 }

@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { ChevronsUpDown, LogOut } from "lucide-react";
+import { Building2, ChevronsUpDown, LogOut } from "lucide-react";
+import { toast } from "sonner";
 
 import {
   DropdownMenu,
@@ -24,22 +26,45 @@ import {
   SidebarRail,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { getSession, signOut } from "@/lib/crm/auth";
+import { errorMessage } from "@/lib/crm/api-client";
+import { isFirebaseAuthEnabled, signOut, useSession } from "@/lib/crm/auth";
+import { useMediaLibrary } from "@/lib/crm/media";
 import { useDb } from "@/lib/crm/store";
 
 import { navGroups } from "./nav";
+import { RemoteImage } from "./ui";
 
 export function AppSidebar() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebar();
   const db = useDb();
-  const session = getSession();
+  const session = useSession();
+  const live = isFirebaseAuthEnabled();
+  const media = useMediaLibrary();
+  const logoUrl = media.records.find((record) => record.key === "logo")?.url ?? "";
+  const [signingOut, setSigningOut] = useState(false);
+
+  const handleSignOut = () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    void (async () => {
+      try {
+        await signOut();
+        await navigate({ to: "/login", replace: true });
+      } catch (error) {
+        toast.error("Couldn't sign out", { description: errorMessage(error) });
+      } finally {
+        setSigningOut(false);
+      }
+    })();
+  };
+
   const newEnquiries = db.enquiries.filter((e) => e.status === "New").length;
   const pendingReviews = db.reviews.filter((r) => r.status === "pending").length;
   const badge = (to: string) =>
     to === "/enquiries" ? newEnquiries : to === "/reviews" ? pendingReviews : 0;
-  const initials = (session?.name ?? "Demo Admin")
+  const initials = (session?.name ?? (live ? "Administrator" : "Demo Admin"))
     .split(" ")
     .map((w) => w[0] ?? "")
     .join("")
@@ -50,7 +75,12 @@ export function AppSidebar() {
       <SidebarHeader className="px-3 py-4">
         <Link to="/dashboard" className="flex items-center gap-3 overflow-hidden">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-sidebar-accent">
-            <img src="/favicon.png" alt="" className="size-6 object-contain" />
+            <RemoteImage
+              src={logoUrl}
+              alt=""
+              className="size-6 object-contain"
+              fallback={<Building2 className="size-5 text-sidebar-accent-foreground" aria-hidden />}
+            />
           </span>
           <span className="min-w-0 group-data-[collapsible=icon]:hidden">
             <span className="block truncate text-[15px] font-bold leading-tight text-sidebar-accent-foreground">
@@ -117,7 +147,7 @@ export function AppSidebar() {
               </span>
               <span className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
                 <span className="block truncate text-sm font-semibold text-sidebar-accent-foreground">
-                  {session?.name ?? "Demo Administrator"}
+                  {session?.name ?? (live ? "Administrator" : "Demo Administrator")}
                 </span>
                 <span className="block truncate text-xs text-sidebar-foreground/60">
                   {session?.email ?? ""}
@@ -130,18 +160,13 @@ export function AppSidebar() {
             <DropdownMenuLabel>
               <span className="block text-sm">{session?.name}</span>
               <span className="block text-xs font-normal text-muted-foreground">
-                {session?.role} · demo account
+                {session?.role} · {live ? "live API account" : "demo account"}
               </span>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onSelect={() => {
-                signOut();
-                void navigate({ to: "/login" });
-              }}
-            >
+            <DropdownMenuItem disabled={signingOut} onSelect={handleSignOut}>
               <LogOut className="size-4" />
-              Sign out
+              {signingOut ? "Signing out…" : "Sign out"}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
