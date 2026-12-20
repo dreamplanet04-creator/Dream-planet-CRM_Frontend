@@ -11,6 +11,22 @@ export function formatDate(iso: string, pattern = "d MMM yyyy") {
   }
 }
 
+/**
+ * Travel dates as "12 Apr 2026 – 16 Apr 2026", collapsing a single-day trip. A
+ * missing or unparseable end is skipped, and `fallback` is used when neither parses
+ * (so a booking with no dates still prints something sensible).
+ */
+export function formatDateRange(start: string, end: string, fallback = "Dates not set") {
+  const from = formatDate(start);
+  const to = formatDate(end);
+  const hasFrom = from !== "—";
+  const hasTo = to !== "—";
+  if (hasFrom && hasTo) return from === to ? from : `${from} – ${to}`;
+  if (hasFrom) return from;
+  if (hasTo) return to;
+  return fallback;
+}
+
 export const slugify = (text: string) =>
   text
     .toLowerCase()

@@ -198,7 +198,8 @@ export interface Enquiry {
   followUpDate: string;
 }
 
-export type ReviewStatus = "pending" | "published" | "rejected";
+export const REVIEW_STATUSES = ["pending", "published", "rejected"] as const;
+export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
 
 export interface Review {
   id: string;
@@ -273,10 +274,21 @@ export interface Settings {
 
 export type PaymentStatus = "Pending" | "Partially Paid" | "Paid" | "Overdue" | "Refunded";
 
+/**
+ * Payment methods offered by the CRM. The stored value is the same label the
+ * editor shows, so receipts never need translating between layers (mirrors
+ * backend `PAYMENT_METHODS`).
+ */
+export const PAYMENT_METHODS = ["Bank transfer", "UPI", "Cash", "Card", "Cheque"] as const;
+
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
 export interface SaleRecord {
   id: string;
   customerName: string;
   phone: string;
+  /** Package slug stored by the API; demo records only carry `packageName`. */
+  packageId?: string;
   packageName: string;
   destination: string;
   travelDate: string;
@@ -303,7 +315,30 @@ export interface PaymentRecord {
   reference: string;
   status: PaymentStatus;
   notes: string;
-  history: { id: string; amount: number; date: string; method: string; reference: string }[];
+  history: {
+    id: string;
+    amount: number;
+    date: string;
+    method: string;
+    reference: string;
+    /** Present on receipts recorded through the Payments module; demo seed rows omit it. */
+    notes?: string;
+  }[];
+}
+
+/**
+ * One recorded receipt from the Payments API: how much money was received, when,
+ * how, and against which sale. Booking balances are derived from the sale plus
+ * its receipts, never stored on the receipt.
+ */
+export interface PaymentReceipt {
+  id: string;
+  saleId: string;
+  amount: number;
+  method: string;
+  paymentDate: string;
+  reference: string;
+  notes: string;
 }
 
 export interface ConfirmedClient {
@@ -314,6 +349,8 @@ export interface ConfirmedClient {
   address: string;
   travellers: number;
   emergencyContact: string;
+  /** Package slug stored by the API; demo records may only carry `packageName`. */
+  packageId?: string;
   packageName: string;
   destination: string;
   departureCity: string;

@@ -8,9 +8,16 @@
  * URLs and the API only ever sees validated media keys.
  */
 
-import { ENQUIRY_STATUSES, ENQUIRY_TYPES, PACKAGE_CATEGORIES } from "./types";
+import {
+  ENQUIRY_STATUSES,
+  ENQUIRY_TYPES,
+  PACKAGE_CATEGORIES,
+  PAYMENT_METHODS,
+  REVIEW_STATUSES,
+} from "./types";
 import type {
   City,
+  ConfirmedClient,
   Destination,
   Enquiry,
   EnquiryStatus,
@@ -18,7 +25,13 @@ import type {
   FormField,
   FormSetting,
   ItineraryPdf,
+  PaymentReceipt,
+  PaymentRecord,
+  PaymentStatus,
   Region,
+  Review,
+  ReviewStatus,
+  SaleRecord,
   TravelPackage,
 } from "./types";
 
@@ -143,6 +156,96 @@ export interface ApiFormSetting {
   updatedAt?: string;
 }
 
+export interface ApiReview {
+  id: string;
+  name: string;
+  rating: number;
+  title: string;
+  text: string;
+  destinationId: string;
+  /** Media keys of the photos attached to the review. */
+  images: string[];
+  status: ReviewStatus;
+  featured: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type ApiSalePaymentStatus = "Pending" | "Partially Paid" | "Paid";
+
+export interface ApiSale {
+  id: string;
+  customerName: string;
+  phone: string;
+  /** Package slug; the API never stores the package title or destination name. */
+  packageId: string;
+  travelDate: string;
+  travellers: number;
+  saleAmount: number;
+  advanceAmount: number;
+  /** Derived by the API: `saleAmount - advanceAmount`. */
+  remainingAmount: number;
+  saleDate: string;
+  source: string;
+  notes: string;
+  paymentStatus: ApiSalePaymentStatus;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/** A document attached to a confirmed-client booking (ticket, voucher, ID proof). */
+export interface ApiConfirmedClientDocument {
+  id: string;
+  name: string;
+  kind: string;
+}
+
+export interface ApiConfirmedClient {
+  id: string;
+  fullName: string;
+  phone: string;
+  email: string;
+  address: string;
+  travellers: number;
+  emergencyContact: string;
+  /** Package slug; the API never stores the package title or destination name. */
+  packageId: string;
+  departureCity: string;
+  startDate: string;
+  endDate: string;
+  days: number;
+  nights: number;
+  hotel: string;
+  transport: string;
+  pickup: string;
+  inclusions: string;
+  exclusions: string;
+  specialInstructions: string;
+  notes: string;
+  totalAmount: number;
+  advanceReceived: number;
+  /** Derived by the API: `totalAmount - advanceReceived`. */
+  remainingAmount: number;
+  paymentStatus: ApiSalePaymentStatus;
+  documents: ApiConfirmedClientDocument[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/** One recorded receipt: money received against a `sales/<id>` document. */
+export interface ApiPayment {
+  id: string;
+  /** Sale the money was received against; the API never stores the customer name. */
+  saleId: string;
+  amount: number;
+  method: string;
+  paymentDate: string;
+  reference: string;
+  notes: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface ApiMediaRecord {
   key: string;
   objectKey: string;
@@ -251,6 +354,88 @@ export interface FormSettingPayload {
 }
 
 export type FormSettingUpdatePayload = Omit<FormSettingPayload, "id">;
+
+/** Body for `POST /crm/reviews`. Ids and timestamps are owned by the API. */
+export interface ReviewPayload {
+  name: string;
+  rating: number;
+  title: string;
+  text: string;
+  destinationId: string;
+  images: string[];
+  status: ReviewStatus;
+  featured: boolean;
+}
+
+export type ReviewUpdatePayload = Partial<ReviewPayload>;
+
+/**
+ * Body for `POST /crm/sales`. Ids and timestamps are owned by the API, and so is
+ * the balance (`remainingAmount`, `paymentStatus`), which the server derives
+ * from `saleAmount` and `advanceAmount`.
+ */
+export interface SalePayload {
+  customerName: string;
+  phone: string;
+  packageId: string;
+  travelDate: string;
+  travellers: number;
+  saleAmount: number;
+  advanceAmount: number;
+  saleDate: string;
+  source: string;
+  notes: string;
+}
+
+export type SaleUpdatePayload = Partial<SalePayload>;
+
+/**
+ * Body for `POST /crm/payments`. Ids and timestamps are owned by the API, and so
+ * is every balance (`remainingAmount`, `status`, `history`): the server derives
+ * them from the sale's amounts plus its recorded receipts.
+ */
+export interface PaymentPayload {
+  saleId: string;
+  amount: number;
+  method: string;
+  paymentDate: string;
+  reference: string;
+  notes: string;
+}
+
+export type PaymentUpdatePayload = Partial<PaymentPayload>;
+
+/**
+ * Body for `POST /crm/confirmed-clients`. Ids and timestamps are owned by the API,
+ * and so is the balance (`remainingAmount`, `paymentStatus`): the server derives
+ * both from the two amounts on every write.
+ */
+export interface ConfirmedClientPayload {
+  fullName: string;
+  phone: string;
+  email: string;
+  address: string;
+  travellers: number;
+  emergencyContact: string;
+  packageId: string;
+  departureCity: string;
+  startDate: string;
+  endDate: string;
+  days: number;
+  nights: number;
+  hotel: string;
+  transport: string;
+  pickup: string;
+  inclusions: string;
+  exclusions: string;
+  specialInstructions: string;
+  notes: string;
+  totalAmount: number;
+  advanceReceived: number;
+  documents: ApiConfirmedClientDocument[];
+}
+
+export type ConfirmedClientUpdatePayload = Partial<ConfirmedClientPayload>;
 
 // ---------------------------------------------------------------------------
 // Media key <-> URL mapping
@@ -624,4 +809,395 @@ export function formSettingPayload(record: FormSetting): FormSettingPayload {
 export function formSettingUpdatePayload(record: FormSetting): FormSettingUpdatePayload {
   const { id: _id, ...payload } = formSettingPayload(record);
   return payload;
+}
+
+// ---------------------------------------------------------------------------
+// Reviews
+// ---------------------------------------------------------------------------
+
+function reviewStatus(value: string): ReviewStatus {
+  return (REVIEW_STATUSES as readonly string[]).includes(value)
+    ? (value as ReviewStatus)
+    : "pending";
+}
+
+/**
+ * Maps a backend review document onto the CRM view model. Photos are stored as
+ * media keys and resolved to R2 URLs here; keys missing from the media library
+ * are dropped rather than rendered as broken images.
+ */
+export function toReview(api: ApiReview): Review {
+  return {
+    id: api.id,
+    name: api.name,
+    rating: api.rating,
+    title: api.title,
+    text: api.text,
+    destinationId: api.destinationId,
+    images: api.images.map((key) => mediaKeyToUrl(key)).filter((url) => url.length > 0),
+    createdAt: api.createdAt,
+    status: reviewStatus(api.status),
+    featured: api.featured,
+  };
+}
+
+/**
+ * Builds the create/update body. Photos go back as media keys, so URLs that
+ * can't be matched to the media library are dropped, and server-owned fields
+ * (`id`, `createdAt`, `updatedAt`) are left out entirely.
+ */
+export function reviewPayload(record: Review): ReviewPayload {
+  const rating = Math.round(record.rating);
+  return {
+    name: record.name.trim(),
+    rating: Math.min(5, Math.max(1, rating)),
+    title: record.title.trim(),
+    text: record.text.trim(),
+    destinationId: record.destinationId.trim(),
+    images: record.images.map((url) => mediaUrlToKey(url)).filter((key) => key.length > 0),
+    status: reviewStatus(record.status),
+    featured: record.featured,
+  };
+}
+
+/**
+ * Builds the update body. Photos are deliberately left out: the CRM editor has no
+ * image field, and a key that didn't resolve through the media library was dropped
+ * from the view model, so sending `images` back would delete it from the record.
+ */
+export function reviewUpdatePayload(record: Review): ReviewUpdatePayload {
+  const { images: _images, ...payload } = reviewPayload(record);
+  return payload;
+}
+
+// ---------------------------------------------------------------------------
+// Sales
+// ---------------------------------------------------------------------------
+
+function salePaymentStatus(value: string): PaymentStatus {
+  return value === "Paid" || value === "Partially Paid" ? value : "Pending";
+}
+
+/**
+ * Maps a backend sale document onto the CRM view model. The API stores only the
+ * package slug, so `packageName` starts as that slug and is replaced with the
+ * readable title by `withSaleLabels` once the catalogs are loaded.
+ */
+export function toSale(api: ApiSale): SaleRecord {
+  return {
+    id: api.id,
+    customerName: api.customerName,
+    phone: api.phone,
+    packageId: api.packageId,
+    packageName: api.packageId,
+    destination: "",
+    travelDate: api.travelDate,
+    travellers: api.travellers,
+    saleAmount: api.saleAmount,
+    advanceAmount: api.advanceAmount,
+    remainingAmount: api.remainingAmount,
+    saleDate: api.saleDate,
+    source: api.source,
+    notes: api.notes,
+    paymentStatus: salePaymentStatus(api.paymentStatus),
+  };
+}
+
+/**
+ * Replaces the stored package slug with the package title and its destination
+ * name from the CRM catalogs, so renaming a package or destination updates every
+ * sale row. A slug that is no longer in the catalog is shown as-is rather than
+ * blanking out the sale.
+ */
+export function withSaleLabels(
+  sales: SaleRecord[],
+  packages: TravelPackage[],
+  destinations: Destination[],
+): SaleRecord[] {
+  return withPackageLabels(sales, packages, destinations);
+}
+
+/**
+ * Shared by sales and confirmed clients: both store the package slug only, so the
+ * readable package title and destination name are resolved from the catalogs here.
+ */
+function withPackageLabels<
+  T extends { packageId?: string; packageName: string; destination: string },
+>(rows: T[], packages: TravelPackage[], destinations: Destination[]): T[] {
+  const packageById = new Map<string, TravelPackage>();
+  for (const pkg of packages) {
+    packageById.set(pkg.id, pkg);
+    if (pkg.slug) packageById.set(pkg.slug, pkg);
+  }
+  const destinationNameById = new Map<string, string>();
+  for (const destination of destinations) {
+    destinationNameById.set(destination.id, destination.name);
+    if (destination.slug) destinationNameById.set(destination.slug, destination.name);
+  }
+  return rows.map((row) => {
+    const packageId = row.packageId ?? "";
+    if (!packageId) return row;
+    const pkg = packageById.get(packageId);
+    if (!pkg) return { ...row, packageName: packageId, destination: "" };
+    return {
+      ...row,
+      packageName: pkg.title || packageId,
+      destination: destinationNameById.get(pkg.destinationId) ?? pkg.destinationId,
+    };
+  });
+}
+
+/**
+ * Builds the create/update body. Server-owned fields (`id`, timestamps) and the
+ * derived balance (`remainingAmount`, `paymentStatus`) are left out entirely:
+ * the API recomputes the balance from the two amounts on every write.
+ */
+export function salePayload(record: SaleRecord): SalePayload {
+  return {
+    customerName: record.customerName.trim(),
+    phone: record.phone.trim(),
+    packageId: (record.packageId ?? "").trim(),
+    travelDate: record.travelDate.trim(),
+    travellers: Math.trunc(Number(record.travellers) || 0),
+    saleAmount: Math.trunc(Number(record.saleAmount) || 0),
+    advanceAmount: Math.trunc(Number(record.advanceAmount) || 0),
+    saleDate: record.saleDate.trim(),
+    source: record.source.trim(),
+    notes: record.notes.trim(),
+  };
+}
+
+/** Update body: the same editable fields; the API validates them against the stored sale. */
+export function saleUpdatePayload(record: SaleRecord): SaleUpdatePayload {
+  return salePayload(record);
+}
+
+// ---------------------------------------------------------------------------
+// Payments
+// ---------------------------------------------------------------------------
+
+const DEFAULT_PAYMENT_METHOD = "Bank transfer";
+
+/** Normalises a stored method to one the API accepts, falling back to the default. */
+function paymentMethod(value: string): string {
+  return (PAYMENT_METHODS as readonly string[]).includes(value) ? value : DEFAULT_PAYMENT_METHOD;
+}
+
+/**
+ * Maps a backend payment document onto the CRM receipt model. The API stores
+ * only `saleId`, so customer and package labels come from the sale row
+ * (`derivePaymentRows`).
+ */
+export function toPayment(api: ApiPayment): PaymentReceipt {
+  return {
+    id: api.id,
+    saleId: api.saleId,
+    amount: api.amount,
+    method: paymentMethod(api.method),
+    paymentDate: api.paymentDate,
+    reference: api.reference ?? "",
+    notes: api.notes ?? "",
+  };
+}
+
+/**
+ * Builds the create/update body. Server-owned fields (`id`, timestamps) and the
+ * derived booking balance (`remainingAmount`, `status`, `history`, ...) are left
+ * out entirely: the API stores one receipt and recomputes balances on read.
+ */
+export function paymentPayload(draft: PaymentPayload): PaymentPayload {
+  return {
+    saleId: draft.saleId.trim(),
+    amount: Math.trunc(Number(draft.amount) || 0),
+    method: paymentMethod(draft.method),
+    paymentDate: draft.paymentDate.trim(),
+    reference: draft.reference.trim(),
+    notes: draft.notes.trim(),
+  };
+}
+
+/** Update body: the same editable fields; the API validates them against the stored sale. */
+export function paymentUpdatePayload(draft: PaymentPayload): PaymentUpdatePayload {
+  return paymentPayload(draft);
+}
+
+/**
+ * Balance of one booking once its recorded receipts are counted. The sale's
+ * advance plus every receipt is money received; whatever the sale total still
+ * owes is the outstanding balance. Mirrors the backend rule
+ * `max(0, saleAmount - advanceAmount - recordedPayments)`.
+ */
+export function paymentBalance(
+  sale: Pick<SaleRecord, "saleAmount" | "advanceAmount">,
+  receipts: { amount: number }[],
+): Pick<PaymentRecord, "amountPaid" | "remainingAmount" | "status"> {
+  const saleAmount = Math.max(0, Math.trunc(Number(sale.saleAmount) || 0));
+  const advanceAmount = Math.max(0, Math.trunc(Number(sale.advanceAmount) || 0));
+  const recorded = receipts.reduce(
+    (total, receipt) => total + Math.max(0, Math.trunc(Number(receipt.amount) || 0)),
+    0,
+  );
+  const amountPaid = advanceAmount + recorded;
+  const remainingAmount = Math.max(0, saleAmount - amountPaid);
+  const status: PaymentStatus =
+    remainingAmount === 0 ? "Paid" : amountPaid > 0 ? "Partially Paid" : "Pending";
+  return { amountPaid, remainingAmount, status };
+}
+
+/** Newest receipt first by payment date; ties break on the generated receipt id. */
+function receiptOrder(a: PaymentReceipt, b: PaymentReceipt): number {
+  return b.paymentDate.localeCompare(a.paymentDate) || b.id.localeCompare(a.id);
+}
+
+/**
+ * Builds one Payments row per booking that has recorded receipts. The row keeps
+ * the CRM `PaymentRecord` shape: money received (advance plus receipts) and the
+ * outstanding balance are derived here, `history` is the booking's receipts
+ * newest first, and the latest receipt supplies the date, method and reference.
+ * Bookings without receipts stay on the Sales page, and receipts pointing at a
+ * sale that no longer exists are skipped (the API blocks deleting such a sale).
+ */
+export function derivePaymentRows(
+  sales: SaleRecord[],
+  receipts: PaymentReceipt[],
+): PaymentRecord[] {
+  const bySale = new Map<string, PaymentReceipt[]>();
+  for (const receipt of receipts) {
+    const list = bySale.get(receipt.saleId);
+    if (list) list.push(receipt);
+    else bySale.set(receipt.saleId, [receipt]);
+  }
+  const rows: PaymentRecord[] = [];
+  for (const sale of sales) {
+    const own = bySale.get(sale.id);
+    if (!own || own.length === 0) continue;
+    const ordered = [...own].sort(receiptOrder);
+    const latest = ordered[0]!;
+    const balance = paymentBalance(sale, ordered);
+    rows.push({
+      id: sale.id,
+      customerName: sale.customerName,
+      phone: sale.phone,
+      packageName: sale.packageName,
+      totalAmount: Math.max(0, Math.trunc(Number(sale.saleAmount) || 0)),
+      amountPaid: balance.amountPaid,
+      remainingAmount: balance.remainingAmount,
+      status: balance.status,
+      paymentDate: latest.paymentDate,
+      method: latest.method,
+      reference: latest.reference,
+      notes: latest.notes,
+      history: ordered.map((receipt) => ({
+        id: receipt.id,
+        amount: receipt.amount,
+        date: receipt.paymentDate,
+        method: receipt.method,
+        reference: receipt.reference,
+        notes: receipt.notes,
+      })),
+    });
+  }
+  return rows;
+}
+
+// ---------------------------------------------------------------------------
+// Confirmed clients
+// ---------------------------------------------------------------------------
+
+/**
+ * Maps a backend confirmed-client document onto the CRM view model. The API stores
+ * only the package slug, so `packageName` starts as that slug and is replaced with
+ * the readable title by `withConfirmedClientLabels` once the catalogs are loaded.
+ */
+export function toConfirmedClient(api: ApiConfirmedClient): ConfirmedClient {
+  return {
+    id: api.id,
+    fullName: api.fullName,
+    phone: api.phone,
+    email: api.email,
+    address: api.address,
+    travellers: api.travellers,
+    emergencyContact: api.emergencyContact,
+    packageId: api.packageId,
+    packageName: api.packageId,
+    destination: "",
+    departureCity: api.departureCity,
+    startDate: api.startDate,
+    endDate: api.endDate,
+    days: api.days,
+    nights: api.nights,
+    hotel: api.hotel,
+    transport: api.transport,
+    pickup: api.pickup,
+    inclusions: api.inclusions,
+    exclusions: api.exclusions,
+    specialInstructions: api.specialInstructions,
+    notes: api.notes,
+    totalAmount: api.totalAmount,
+    advanceReceived: api.advanceReceived,
+    remainingAmount: api.remainingAmount,
+    paymentStatus: salePaymentStatus(api.paymentStatus),
+    documents: (api.documents ?? []).map((document) => ({
+      id: document.id,
+      name: document.name,
+      kind: document.kind,
+    })),
+  };
+}
+
+/**
+ * Replaces the stored package slug with the package title and its destination
+ * name, exactly as `withSaleLabels` does for sales. A slug that is no longer in
+ * the catalog is shown as-is rather than blanking out the booking.
+ */
+export function withConfirmedClientLabels(
+  clients: ConfirmedClient[],
+  packages: TravelPackage[],
+  destinations: Destination[],
+): ConfirmedClient[] {
+  return withPackageLabels(clients, packages, destinations);
+}
+
+/**
+ * Builds the create/update body. Server-owned fields (`id`, timestamps and the
+ * `packageName`/`destination` labels) and the derived balance (`remainingAmount`,
+ * `paymentStatus`) are left out entirely: the API recomputes the balance from the
+ * two amounts on every write.
+ */
+export function confirmedClientPayload(record: ConfirmedClient): ConfirmedClientPayload {
+  return {
+    fullName: record.fullName.trim(),
+    phone: record.phone.trim(),
+    email: record.email.trim(),
+    address: record.address.trim(),
+    travellers: Math.trunc(Number(record.travellers) || 0),
+    emergencyContact: record.emergencyContact.trim(),
+    packageId: (record.packageId ?? "").trim(),
+    departureCity: record.departureCity.trim(),
+    startDate: record.startDate.trim(),
+    endDate: record.endDate.trim(),
+    days: Math.trunc(Number(record.days) || 0),
+    nights: Math.trunc(Number(record.nights) || 0),
+    hotel: record.hotel.trim(),
+    transport: record.transport.trim(),
+    pickup: record.pickup.trim(),
+    inclusions: record.inclusions.trim(),
+    exclusions: record.exclusions.trim(),
+    specialInstructions: record.specialInstructions.trim(),
+    notes: record.notes.trim(),
+    totalAmount: Math.trunc(Number(record.totalAmount) || 0),
+    advanceReceived: Math.trunc(Number(record.advanceReceived) || 0),
+    documents: record.documents.map((document) => ({
+      id: document.id,
+      name: document.name.trim(),
+      kind: document.kind,
+    })),
+  };
+}
+
+/** PATCH merges the same editable fields, so the create body is reused for updates. */
+export function confirmedClientUpdatePayload(
+  record: ConfirmedClient,
+): ConfirmedClientUpdatePayload {
+  return confirmedClientPayload(record);
 }

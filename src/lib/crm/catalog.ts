@@ -5,6 +5,9 @@ import { isFirebaseAuthEnabled, onSessionEnded } from "./auth";
 import {
   cityPayload,
   cityUpdatePayload,
+  confirmedClientPayload,
+  confirmedClientUpdatePayload,
+  derivePaymentRows,
   destinationPayload,
   destinationUpdatePayload,
   enquiryPayload,
@@ -12,16 +15,33 @@ import {
   formSettingUpdatePayload,
   packagePayload,
   packageUpdatePayload,
+  paymentPayload,
+  paymentUpdatePayload,
+  reviewPayload,
+  reviewUpdatePayload,
+  salePayload,
+  saleUpdatePayload,
   toCity,
+  toConfirmedClient,
   toDestination,
   toEnquiry,
   toFormSetting,
   toPackage,
+  toPayment,
+  toReview,
+  toSale,
+  withConfirmedClientLabels,
+  withSaleLabels,
+  type ApiConfirmedClient,
   type ApiDepartureCity,
   type ApiDestination,
   type ApiEnquiry,
   type ApiFormSetting,
   type ApiPackage,
+  type ApiPayment,
+  type ApiReview,
+  type ApiSale,
+  type PaymentPayload,
 } from "./api-catalog";
 import { apiDelete, apiGet, apiPatch, apiPost, errorMessage } from "./api-client";
 import { nowIso, uid } from "./format";
@@ -30,10 +50,17 @@ import { removeCity } from "./rules";
 import { saveDb, useDb } from "./store";
 import type {
   City,
+  ConfirmedClient,
   Destination,
   Enquiry,
   EnquiryStatus,
   FormSetting,
+  PaymentReceipt,
+  PaymentRecord,
+  PaymentStatus,
+  Review,
+  ReviewStatus,
+  SaleRecord,
   TravelPackage,
 } from "./types";
 
@@ -146,6 +173,22 @@ const formSettingsResource = createResource<ApiFormSetting, FormSetting>(
   toFormSetting,
   { needsMedia: false },
 );
+// Review photos are media keys, so the media library is needed to resolve them.
+const reviewsResource = createResource<ApiReview, Review>("/crm/reviews", toReview);
+// Sales carry no media: amounts, dates and a package slug only.
+const salesResource = createResource<ApiSale, SaleRecord>("/crm/sales", toSale, {
+  needsMedia: false,
+});
+// Payments are receipts: amounts, dates and a sale reference only, no media.
+const paymentsResource = createResource<ApiPayment, PaymentReceipt>("/crm/payments", toPayment, {
+  needsMedia: false,
+});
+// Confirmed clients carry a package slug, not images, so the media library isn't needed.
+const confirmedClientsResource = createResource<ApiConfirmedClient, ConfirmedClient>(
+  "/crm/confirmed-clients",
+  toConfirmedClient,
+  { needsMedia: false },
+);
 
 // Signing out (or an expired session) must not leave another admin's catalog data in memory.
 onSessionEnded(() => {
@@ -154,6 +197,10 @@ onSessionEnded(() => {
   citiesResource.reset();
   enquiriesResource.reset();
   formSettingsResource.reset();
+  reviewsResource.reset();
+  salesResource.reset();
+  paymentsResource.reset();
+  confirmedClientsResource.reset();
   resetMediaLibrary();
 });
 
@@ -664,5 +711,582 @@ export function useFormSettingsCatalog(): CollectionCatalog<FormSetting> & {
     create,
     update,
     restoreDefaults,
+  };
+}
+
+export function useReviewsCatalog(): CollectionCatalog<Review> & {
+  create: (record: Review) => Promise<void>;
+  update: (record: Review) => Promise<void>;
+  setStatus: (id: string, status: ReviewStatus) => Promise<void>;
+  setFeatured: (id: string, featured: boolean) => Promise<void>;
+  remove: (id: string) => Promise<void>;
+} {
+  const db = useDb();
+  const apiMode = isFirebaseAuthEnabled();
+  const state = useCatalogResource(reviewsResource, apiMode);
+  // API mode never falls back to browser demo data, even after a failed request.
+  const usingApi = apiMode;
+  const loading = apiMode && (state.status === "idle" || state.status === "loading");
+
+  const moderationMessage: Record<ReviewStatus, string> = {
+    pending: "Review moved to pending",
+    published: "Review published",
+    rejected: "Review rejected",
+  };
+
+  async function create(record: Review): Promise<void> {
+    if (!usingApi) {
+      const saved: Review = {
+        ...record,
+        id: record.id || uid("review"),
+        createdAt: record.createdAt || nowIso(),
+      };
+      if (!saveDb((s) => ({ ...s, reviews: [saved, ...s.reviews] }), "Review added")) {
+        throw new Error(STORAGE_ERROR);
+      }
+      return;
+    }
+    await apiPost<ApiReview>("/crm/reviews", reviewPayload(record));
+    toast.success(`${record.name.trim()} added`, { description: "Saved to the Dream Planet API" });
+    await reviewsResource.refresh();
+  }
+
+  async function update(record: Review): Promise<void> {
+    if (!usingApi) {
+      const saved: Review = { ...record, createdAt: record.createdAt || nowIso() };
+      if (
+        !saveDb(
+          (s) => ({ ...s, reviews: s.reviews.map((r) => (r.id === saved.id ? saved : r)) }),
+          "Review updated",
+        )
+      ) {
+        throw new Error(STORAGE_ERROR);
+      }
+      return;
+    }
+    await apiPatch<ApiReview>(
+      `/crm/reviews/${encodeURIComponent(record.id)}`,
+      reviewUpdatePayload(record),
+    );
+    toast.success("Review updated", { description: "Saved to the Dream Planet API" });
+    await reviewsResource.refresh();
+  }
+
+  async function setStatus(id: string, status: ReviewStatus): Promise<void> {
+    if (!usingApi) {
+      if (
+        !saveDb(
+          (s) => ({
+            ...s,
+            reviews: s.reviews.map((r) => (r.id === id ? { ...r, status } : r)),
+          }),
+          moderationMessage[status],
+        )
+      ) {
+        throw new Error(STORAGE_ERROR);
+      }
+      return;
+    }
+    await apiPatch<ApiReview>(`/crm/reviews/${encodeURIComponent(id)}`, { status });
+    toast.success(moderationMessage[status], { description: "Saved to the Dream Planet API" });
+    await reviewsResource.refresh();
+  }
+
+  async function setFeatured(id: string, featured: boolean): Promise<void> {
+    const message = featured ? "Review featured" : "Review unfeatured";
+    if (!usingApi) {
+      if (
+        !saveDb(
+          (s) => ({
+            ...s,
+            reviews: s.reviews.map((r) => (r.id === id ? { ...r, featured } : r)),
+          }),
+          message,
+        )
+      ) {
+        throw new Error(STORAGE_ERROR);
+      }
+      return;
+    }
+    await apiPatch<ApiReview>(`/crm/reviews/${encodeURIComponent(id)}`, { featured });
+    toast.success(message, { description: "Saved to the Dream Planet API" });
+    await reviewsResource.refresh();
+  }
+
+  async function remove(id: string): Promise<void> {
+    if (!usingApi) {
+      if (
+        !saveDb((s) => ({ ...s, reviews: s.reviews.filter((r) => r.id !== id) }), "Review deleted")
+      ) {
+        throw new Error(STORAGE_ERROR);
+      }
+      return;
+    }
+    await apiDelete<ApiReview>(`/crm/reviews/${encodeURIComponent(id)}`);
+    toast.success("Review deleted");
+    await reviewsResource.refresh();
+  }
+
+  return {
+    items: usingApi ? state.items : db.reviews,
+    loading,
+    usingApi,
+    error: apiMode && state.status === "error" ? errorMessage(state.error) : null,
+    reload: () => void reviewsResource.refresh(),
+    create,
+    update,
+    setStatus,
+    setFeatured,
+    remove,
+  };
+}
+
+/**
+ * Demo records keep their balance in the local store, so the local branch writes
+ * the same rule the API applies. API records never compute these fields here: the
+ * server derives `remainingAmount` and `paymentStatus` on every write.
+ */
+function demoBalance(record: SaleRecord): SaleRecord {
+  const saleAmount = Math.max(0, Math.trunc(Number(record.saleAmount) || 0));
+  const advanceAmount = Math.max(0, Math.trunc(Number(record.advanceAmount) || 0));
+  const remainingAmount = Math.max(0, saleAmount - advanceAmount);
+  const paymentStatus: PaymentStatus =
+    remainingAmount === 0 ? "Paid" : advanceAmount > 0 ? "Partially Paid" : "Pending";
+  return { ...record, saleAmount, advanceAmount, remainingAmount, paymentStatus };
+}
+
+export function useSalesCatalog(): CollectionCatalog<SaleRecord> & {
+  create: (record: SaleRecord) => Promise<void>;
+  update: (record: SaleRecord) => Promise<void>;
+  remove: (id: string) => Promise<void>;
+} {
+  const db = useDb();
+  const apiMode = isFirebaseAuthEnabled();
+  const state = useCatalogResource(salesResource, apiMode);
+  // Sales store only the package slug, so the readable package title and
+  // destination name come from the packages and destinations catalogs.
+  const packages = useCatalogResource(packagesResource, apiMode);
+  const destinations = useCatalogResource(destinationsResource, apiMode);
+  // API mode never falls back to browser demo data, even after a failed request.
+  const usingApi = apiMode;
+  const loading = apiMode && (state.status === "idle" || state.status === "loading");
+
+  async function create(record: SaleRecord): Promise<void> {
+    if (!usingApi) {
+      const saved = demoBalance({ ...record, id: record.id || uid("sale") });
+      if (!saveDb((s) => ({ ...s, sales: [...(s.sales ?? []), saved] }), "Sale added")) {
+        throw new Error(STORAGE_ERROR);
+      }
+      return;
+    }
+    await apiPost<ApiSale>("/crm/sales", salePayload(record));
+    toast.success(`${record.customerName.trim()} added`, {
+      description: "Saved to the Dream Planet API",
+    });
+    await salesResource.refresh();
+  }
+
+  async function update(record: SaleRecord): Promise<void> {
+    if (!usingApi) {
+      const saved = demoBalance({ ...record });
+      if (
+        !saveDb(
+          (s) => ({
+            ...s,
+            sales: (s.sales ?? []).map((sale) => (sale.id === saved.id ? saved : sale)),
+          }),
+          "Sale updated",
+        )
+      ) {
+        throw new Error(STORAGE_ERROR);
+      }
+      return;
+    }
+    await apiPatch<ApiSale>(
+      `/crm/sales/${encodeURIComponent(record.id)}`,
+      saleUpdatePayload(record),
+    );
+    toast.success("Sale updated", { description: "Saved to the Dream Planet API" });
+    await salesResource.refresh();
+  }
+
+  async function remove(id: string): Promise<void> {
+    if (!usingApi) {
+      if (
+        !saveDb(
+          (s) => ({ ...s, sales: (s.sales ?? []).filter((sale) => sale.id !== id) }),
+          "Sale deleted",
+        )
+      ) {
+        throw new Error(STORAGE_ERROR);
+      }
+      return;
+    }
+    await apiDelete<ApiSale>(`/crm/sales/${encodeURIComponent(id)}`);
+    toast.success("Sale deleted");
+    await salesResource.refresh();
+  }
+
+  return {
+    items: usingApi
+      ? withSaleLabels(state.items, packages.items, destinations.items)
+      : (db.sales ?? []),
+    loading,
+    usingApi,
+    error: apiMode && state.status === "error" ? errorMessage(state.error) : null,
+    reload: () => void salesResource.refresh(),
+    create,
+    update,
+    remove,
+  };
+}
+
+/**
+ * Balance of a demo booking once its receipts are counted. The API does this
+ * arithmetic server-side (`max(0, saleAmount - advanceAmount - recordedPayments)`),
+ * so the browser store repeats it to keep demo rows identical.
+ */
+function demoPaymentBalance(
+  totalAmount: number,
+  amountPaid: number,
+): Pick<PaymentRecord, "remainingAmount" | "status"> {
+  const remainingAmount = Math.max(0, totalAmount - amountPaid);
+  const status: PaymentStatus =
+    remainingAmount === 0 ? "Paid" : amountPaid > 0 ? "Partially Paid" : "Pending";
+  return { remainingAmount, status };
+}
+
+/** One receipt as typed into the Payments editor; the API owns ids and balances. */
+export type PaymentDraft = PaymentPayload;
+
+export function usePaymentsCatalog(): CollectionCatalog<PaymentRecord> & {
+  create: (draft: PaymentDraft) => Promise<void>;
+  update: (receiptId: string, draft: PaymentDraft) => Promise<void>;
+  remove: (receiptId: string) => Promise<void>;
+} {
+  const db = useDb();
+  const apiMode = isFirebaseAuthEnabled();
+  const state = useCatalogResource(paymentsResource, apiMode);
+  // Rows are per booking: receipts supply the money received, while the sales and
+  // their package labels supply the customer, package and booking total.
+  const sales = useCatalogResource(salesResource, apiMode);
+  const packages = useCatalogResource(packagesResource, apiMode);
+  const destinations = useCatalogResource(destinationsResource, apiMode);
+  // API mode never falls back to browser demo data, even after a failed request.
+  const usingApi = apiMode;
+  const loading =
+    apiMode &&
+    (state.status === "idle" ||
+      state.status === "loading" ||
+      sales.status === "idle" ||
+      sales.status === "loading");
+
+  // Every receipt moves the booking's balance on the Sales page, so both lists refresh.
+  async function refreshAfterWrite(): Promise<void> {
+    await Promise.all([paymentsResource.refresh(), salesResource.refresh()]);
+  }
+
+  async function create(draft: PaymentDraft): Promise<void> {
+    if (!usingApi) {
+      const sale = (db.sales ?? []).find((item) => item.id === draft.saleId);
+      if (!sale) throw new Error("Choose the sale this payment belongs to.");
+      const input = paymentPayload(draft);
+      if (input.amount <= 0) throw new Error("Payment amount must be greater than zero.");
+      // Demo rows are kept per customer phone, matching the seed data layout.
+      const existing = (db.payments ?? []).find((row) => row.phone === sale.phone);
+      const totalAmount = existing?.totalAmount ?? sale.saleAmount;
+      // An existing row already counts its earlier receipts in `amountPaid`.
+      const alreadyPaid = existing ? existing.amountPaid : sale.advanceAmount;
+      const outstanding = Math.max(0, totalAmount - alreadyPaid);
+      if (input.amount > outstanding) {
+        throw new Error(`Payment amount cannot exceed the outstanding balance (${outstanding}).`);
+      }
+      const amountPaid = alreadyPaid + input.amount;
+      const entry = {
+        id: uid("receipt"),
+        amount: input.amount,
+        date: input.paymentDate,
+        method: input.method,
+        reference: input.reference,
+        notes: input.notes,
+      };
+      const history = existing
+        ? [entry, ...existing.history].sort((a, b) => b.date.localeCompare(a.date))
+        : [entry];
+      const latest = history[0] ?? entry;
+      const next: PaymentRecord = {
+        ...(existing ?? {
+          id: uid("pay"),
+          customerName: sale.customerName,
+          phone: sale.phone,
+          packageName: sale.packageName,
+          totalAmount,
+        }),
+        amountPaid,
+        ...demoPaymentBalance(totalAmount, amountPaid),
+        paymentDate: latest.date,
+        method: latest.method,
+        reference: latest.reference,
+        notes: latest.notes ?? "",
+        history,
+      };
+      if (
+        !saveDb(
+          (s) => ({
+            ...s,
+            payments: existing
+              ? (s.payments ?? []).map((row) => (row.id === existing.id ? next : row))
+              : [...(s.payments ?? []), next],
+          }),
+          "Payment added",
+        )
+      ) {
+        throw new Error(STORAGE_ERROR);
+      }
+      return;
+    }
+    await apiPost<ApiPayment>("/crm/payments", paymentPayload(draft));
+    toast.success("Payment recorded", { description: "Saved to the Dream Planet API" });
+    await refreshAfterWrite();
+  }
+  async function update(receiptId: string, draft: PaymentDraft): Promise<void> {
+    if (!usingApi) {
+      const input = paymentPayload(draft);
+      if (input.amount <= 0) throw new Error("Payment amount must be greater than zero.");
+      const row = (db.payments ?? []).find((item) =>
+        item.history.some((entry) => entry.id === receiptId),
+      );
+      const current = row?.history.find((entry) => entry.id === receiptId);
+      if (!row || !current) throw new Error("That payment no longer exists.");
+      // The edited receipt is swapped out for its new amount before the balance is checked,
+      // which mirrors the API's "exclude the payment being edited" rule.
+      const alreadyPaid = Math.max(0, row.amountPaid - current.amount);
+      const outstanding = Math.max(0, row.totalAmount - alreadyPaid);
+      if (input.amount > outstanding) {
+        throw new Error(`Payment amount cannot exceed the outstanding balance (${outstanding}).`);
+      }
+      const edited = {
+        ...current,
+        amount: input.amount,
+        date: input.paymentDate,
+        method: input.method,
+        reference: input.reference,
+        notes: input.notes,
+      };
+      const history = row.history
+        .map((entry) => (entry.id === receiptId ? edited : entry))
+        .sort((a, b) => b.date.localeCompare(a.date));
+      const latest = history[0] ?? edited;
+      const amountPaid = alreadyPaid + input.amount;
+      const next: PaymentRecord = {
+        ...row,
+        amountPaid,
+        ...demoPaymentBalance(row.totalAmount, amountPaid),
+        paymentDate: latest.date,
+        method: latest.method,
+        reference: latest.reference,
+        notes: latest.notes ?? "",
+        history,
+      };
+      if (
+        !saveDb(
+          (s) => ({
+            ...s,
+            payments: (s.payments ?? []).map((item) => (item.id === row.id ? next : item)),
+          }),
+          "Payment updated",
+        )
+      ) {
+        throw new Error(STORAGE_ERROR);
+      }
+      return;
+    }
+    await apiPatch<ApiPayment>(
+      `/crm/payments/${encodeURIComponent(receiptId)}`,
+      paymentUpdatePayload(draft),
+    );
+    toast.success("Payment updated", { description: "Saved to the Dream Planet API" });
+    await refreshAfterWrite();
+  }
+
+  async function remove(receiptId: string): Promise<void> {
+    if (!usingApi) {
+      const row = (db.payments ?? []).find((item) =>
+        item.history.some((entry) => entry.id === receiptId),
+      );
+      const removed = row?.history.find((entry) => entry.id === receiptId);
+      if (!row || !removed) throw new Error("That payment no longer exists.");
+      const history = row.history.filter((entry) => entry.id !== receiptId);
+      let payments: PaymentRecord[];
+      if (history.length === 0) {
+        // Nothing is received against the booking anymore, so its row leaves the table.
+        payments = (db.payments ?? []).filter((item) => item.id !== row.id);
+      } else {
+        const amountPaid = Math.max(0, row.amountPaid - removed.amount);
+        const latest = [...history].sort((a, b) => b.date.localeCompare(a.date))[0]!;
+        const next: PaymentRecord = {
+          ...row,
+          amountPaid,
+          ...demoPaymentBalance(row.totalAmount, amountPaid),
+          paymentDate: latest.date,
+          method: latest.method,
+          reference: latest.reference,
+          notes: latest.notes ?? "",
+          history,
+        };
+        payments = (db.payments ?? []).map((item) => (item.id === row.id ? next : item));
+      }
+      if (!saveDb((s) => ({ ...s, payments }), "Payment deleted")) {
+        throw new Error(STORAGE_ERROR);
+      }
+      return;
+    }
+    await apiDelete<ApiPayment>(`/crm/payments/${encodeURIComponent(receiptId)}`);
+    toast.success("Payment deleted");
+    await refreshAfterWrite();
+  }
+
+  const error = apiMode
+    ? state.status === "error"
+      ? errorMessage(state.error)
+      : sales.status === "error"
+        ? errorMessage(sales.error)
+        : null
+    : null;
+
+  return {
+    items: usingApi
+      ? derivePaymentRows(
+          withSaleLabels(sales.items, packages.items, destinations.items),
+          state.items,
+        )
+      : (db.payments ?? []),
+    loading,
+    usingApi,
+    error,
+    reload: () => {
+      void paymentsResource.refresh();
+      void salesResource.refresh();
+    },
+    create,
+    update,
+    remove,
+  };
+}
+
+/**
+ * Demo confirmed clients keep their balance in the local store, so the local branch
+ * repeats the rule the API applies: the server derives `remainingAmount` and
+ * `paymentStatus` from the two amounts on every write.
+ */
+function demoClientBalance(record: ConfirmedClient): ConfirmedClient {
+  const totalAmount = Math.max(0, Math.trunc(Number(record.totalAmount) || 0));
+  const advanceReceived = Math.max(0, Math.trunc(Number(record.advanceReceived) || 0));
+  const remainingAmount = Math.max(0, totalAmount - advanceReceived);
+  const paymentStatus: PaymentStatus =
+    remainingAmount === 0 ? "Paid" : advanceReceived > 0 ? "Partially Paid" : "Pending";
+  return { ...record, totalAmount, advanceReceived, remainingAmount, paymentStatus };
+}
+
+export function useConfirmedClientsCatalog(): CollectionCatalog<ConfirmedClient> & {
+  create: (record: ConfirmedClient) => Promise<void>;
+  update: (record: ConfirmedClient) => Promise<void>;
+  remove: (id: string) => Promise<void>;
+} {
+  const db = useDb();
+  const apiMode = isFirebaseAuthEnabled();
+  const state = useCatalogResource(confirmedClientsResource, apiMode);
+  // Confirmed clients store only the package slug, so the readable package title and
+  // destination name come from the packages and destinations catalogs.
+  const packages = useCatalogResource(packagesResource, apiMode);
+  const destinations = useCatalogResource(destinationsResource, apiMode);
+  // API mode never falls back to browser demo data, even after a failed request.
+  const usingApi = apiMode;
+  const loading =
+    apiMode &&
+    (state.status === "idle" ||
+      state.status === "loading" ||
+      packages.status === "idle" ||
+      packages.status === "loading" ||
+      destinations.status === "idle" ||
+      destinations.status === "loading");
+
+  async function create(record: ConfirmedClient): Promise<void> {
+    if (!usingApi) {
+      const saved = demoClientBalance({ ...record, id: record.id || uid("client") });
+      if (
+        !saveDb(
+          (s) => ({ ...s, confirmedClients: [...(s.confirmedClients ?? []), saved] }),
+          "Confirmed client added",
+        )
+      ) {
+        throw new Error(STORAGE_ERROR);
+      }
+      return;
+    }
+    await apiPost<ApiConfirmedClient>("/crm/confirmed-clients", confirmedClientPayload(record));
+    toast.success(`${record.fullName.trim()} added`, {
+      description: "Saved to the Dream Planet API",
+    });
+    await confirmedClientsResource.refresh();
+  }
+
+  async function update(record: ConfirmedClient): Promise<void> {
+    if (!usingApi) {
+      const saved = demoClientBalance({ ...record });
+      if (
+        !saveDb(
+          (s) => ({
+            ...s,
+            confirmedClients: (s.confirmedClients ?? []).map((client) =>
+              client.id === saved.id ? saved : client,
+            ),
+          }),
+          "Confirmed client updated",
+        )
+      ) {
+        throw new Error(STORAGE_ERROR);
+      }
+      return;
+    }
+    await apiPatch<ApiConfirmedClient>(
+      `/crm/confirmed-clients/${encodeURIComponent(record.id)}`,
+      confirmedClientUpdatePayload(record),
+    );
+    toast.success("Confirmed client updated", { description: "Saved to the Dream Planet API" });
+    await confirmedClientsResource.refresh();
+  }
+
+  async function remove(id: string): Promise<void> {
+    if (!usingApi) {
+      if (
+        !saveDb(
+          (s) => ({
+            ...s,
+            confirmedClients: (s.confirmedClients ?? []).filter((client) => client.id !== id),
+          }),
+          "Confirmed client deleted",
+        )
+      ) {
+        throw new Error(STORAGE_ERROR);
+      }
+      return;
+    }
+    await apiDelete<ApiConfirmedClient>(`/crm/confirmed-clients/${encodeURIComponent(id)}`);
+    toast.success("Confirmed client deleted");
+    await confirmedClientsResource.refresh();
+  }
+
+  return {
+    items: usingApi
+      ? withConfirmedClientLabels(state.items, packages.items, destinations.items)
+      : (db.confirmedClients ?? []),
+    loading,
+    usingApi,
+    error: apiMode && state.status === "error" ? errorMessage(state.error) : null,
+    reload: () => void confirmedClientsResource.refresh(),
+    create,
+    update,
+    remove,
   };
 }

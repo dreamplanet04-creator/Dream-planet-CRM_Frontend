@@ -4,6 +4,9 @@ import {
   cityHue,
   cityPayload,
   cityUpdatePayload,
+  confirmedClientPayload,
+  confirmedClientUpdatePayload,
+  derivePaymentRows,
   destinationPayload,
   destinationUpdatePayload,
   enquiryPayload,
@@ -13,19 +16,41 @@ import {
   mediaUrlToKey,
   packagePayload,
   packageUpdatePayload,
+  paymentBalance,
+  paymentPayload,
+  paymentUpdatePayload,
+  reviewPayload,
+  reviewUpdatePayload,
   setMediaUrlOverrides,
   toCity,
+  toConfirmedClient,
   toDestination,
   toEnquiry,
   toFormSetting,
   toItineraryPdf,
   toPackage,
+  toPayment,
+  toReview,
+  withConfirmedClientLabels,
+  type ApiConfirmedClient,
   type ApiDestination,
   type ApiEnquiry,
   type ApiFormSetting,
   type ApiPackage,
+  type ApiPayment,
+  type ApiReview,
+  type PaymentPayload,
 } from "@/lib/crm/api-catalog";
-import type { City, Destination, Enquiry, FormSetting, TravelPackage } from "@/lib/crm/types";
+import type {
+  City,
+  ConfirmedClient,
+  Destination,
+  Enquiry,
+  FormSetting,
+  Review,
+  SaleRecord,
+  TravelPackage,
+} from "@/lib/crm/types";
 
 const IMAGE_KEY = "kashmir-card";
 const IMAGE_URL = "https://cdn.dreamplanet.test/media/site/kashmir/card.jpg";
@@ -468,5 +493,368 @@ describe("form settings translation", () => {
     expect("createdAt" in payload).toBe(false);
     expect("updatedAt" in payload).toBe(false);
     expect("id" in formSettingUpdatePayload(record)).toBe(false);
+  });
+});
+
+const apiReview: ApiReview = {
+  id: "rev-001",
+  name: "Neha Kulkarni",
+  rating: 5,
+  title: "A week in paradise",
+  text: "Dal Lake at sunrise was unforgettable.",
+  destinationId: "kashmir",
+  images: [IMAGE_KEY, "missing-key"],
+  status: "pending",
+  featured: false,
+  createdAt: "2026-01-02T09:00:00.000Z",
+  updatedAt: "2026-01-03T09:00:00.000Z",
+};
+
+describe("reviews translation", () => {
+  it("maps the API record onto the CRM view model and resolves photo keys", () => {
+    const review = toReview(apiReview);
+    expect(review.id).toBe("rev-001");
+    expect(review.name).toBe("Neha Kulkarni");
+    expect(review.rating).toBe(5);
+    expect(review.destinationId).toBe("kashmir");
+    expect(review.createdAt).toBe("2026-01-02T09:00:00.000Z");
+    expect(review.status).toBe("pending");
+    expect(review.featured).toBe(false);
+    // Keys missing from the media library are dropped instead of rendering broken images.
+    expect(review.images).toEqual([IMAGE_URL]);
+  });
+
+  it("falls back to pending for an unexpected status", () => {
+    const review = toReview({ ...apiReview, status: "archived" as ApiReview["status"] });
+    expect(review.status).toBe("pending");
+    expect(toReview({ ...apiReview, status: "published" }).status).toBe("published");
+  });
+
+  it("sends trimmed fields and media keys on create, never server-owned fields", () => {
+    const record: Review = {
+      ...toReview(apiReview),
+      name: "  Neha Kulkarni  ",
+      title: "  A week in paradise  ",
+      text: "  Dal Lake at sunrise was unforgettable.  ",
+      status: "published",
+      featured: true,
+      images: [IMAGE_URL, "https://unknown.test/x.jpg"],
+    };
+    const payload = reviewPayload(record);
+    expect(payload).toEqual({
+      name: "Neha Kulkarni",
+      rating: 5,
+      title: "A week in paradise",
+      text: "Dal Lake at sunrise was unforgettable.",
+      destinationId: "kashmir",
+      images: [IMAGE_KEY],
+      status: "published",
+      featured: true,
+    });
+    expect("id" in payload).toBe(false);
+    expect("createdAt" in payload).toBe(false);
+    expect("updatedAt" in payload).toBe(false);
+  });
+
+  it("clamps the rating and leaves photos untouched on update", () => {
+    const record: Review = { ...toReview(apiReview), rating: 9 };
+    expect(reviewPayload(record).rating).toBe(5);
+    expect(reviewPayload({ ...record, rating: 0.4 }).rating).toBe(1);
+    const update = reviewUpdatePayload(record);
+    expect(update).toMatchObject({ name: "Neha Kulkarni", rating: 5, status: "pending" });
+    // A CRM edit must never clear photos, even keys that failed to resolve.
+    expect("images" in update).toBe(false);
+    expect("id" in update).toBe(false);
+  });
+});
+
+describe("payments translation", () => {
+  const apiPayment: ApiPayment = {
+    id: "payment-001",
+    saleId: "sale-001",
+    amount: 30000,
+    method: "UPI",
+    paymentDate: "2026-03-05",
+    reference: "UTR-8842",
+    notes: "Second installment",
+    createdAt: "2026-03-05T10:00:00.000Z",
+    updatedAt: "2026-03-05T10:00:00.000Z",
+  };
+
+  const sale = (overrides: Partial<SaleRecord> = {}): SaleRecord => ({
+    id: "sale-001",
+    customerName: "Ravi Deshmukh",
+    phone: "+91 98765 43210",
+    packageId: "kashmir-delight",
+    packageName: "Kashmir Delight",
+    destination: "Kashmir",
+    travelDate: "2026-04-12",
+    travellers: 2,
+    saleAmount: 80000,
+    advanceAmount: 20000,
+    remainingAmount: 60000,
+    saleDate: "2026-02-10",
+    source: "Instagram",
+    notes: "",
+    paymentStatus: "Partially Paid",
+    ...overrides,
+  });
+
+  it("maps a receipt and falls back to the default method", () => {
+    expect(toPayment(apiPayment)).toEqual({
+      id: "payment-001",
+      saleId: "sale-001",
+      amount: 30000,
+      method: "UPI",
+      paymentDate: "2026-03-05",
+      reference: "UTR-8842",
+      notes: "Second installment",
+    });
+    expect(toPayment({ ...apiPayment, method: "Crypto", reference: "", notes: "" }).method).toBe(
+      "Bank transfer",
+    );
+  });
+
+  it("sends only receipt fields on create and update", () => {
+    const draft: PaymentPayload = {
+      saleId: " sale-001 ",
+      amount: 12000.9,
+      method: "Cash",
+      paymentDate: " 2026-03-08 ",
+      reference: "  RCPT-1  ",
+      notes: "  Balance paid  ",
+    };
+    const payload = paymentPayload(draft);
+    expect(payload).toEqual({
+      saleId: "sale-001",
+      amount: 12000,
+      method: "Cash",
+      paymentDate: "2026-03-08",
+      reference: "RCPT-1",
+      notes: "Balance paid",
+    });
+    // No server ids, timestamps or derived booking balance in the body.
+    expect(Object.keys(payload).sort()).toEqual([
+      "amount",
+      "method",
+      "notes",
+      "paymentDate",
+      "reference",
+      "saleId",
+    ]);
+    expect(paymentPayload({ ...draft, method: "Bitcoin" }).method).toBe("Bank transfer");
+    expect(paymentUpdatePayload(draft)).toEqual(payload);
+  });
+
+  it("derives received, outstanding and status from the sale and its receipts", () => {
+    expect(
+      paymentBalance({ saleAmount: 80000, advanceAmount: 20000 }, [{ amount: 30000 }]),
+    ).toEqual({ amountPaid: 50000, remainingAmount: 30000, status: "Partially Paid" });
+    expect(
+      paymentBalance({ saleAmount: 80000, advanceAmount: 20000 }, [{ amount: 60000 }]),
+    ).toEqual({ amountPaid: 80000, remainingAmount: 0, status: "Paid" });
+    expect(paymentBalance({ saleAmount: 80000, advanceAmount: 0 }, [])).toEqual({
+      amountPaid: 0,
+      remainingAmount: 80000,
+      status: "Pending",
+    });
+  });
+
+  it("builds one row per booking with receipts newest first", () => {
+    const receipts = [
+      toPayment({ ...apiPayment, id: "payment-001", amount: 30000, paymentDate: "2026-03-05" }),
+      toPayment({
+        ...apiPayment,
+        id: "payment-002",
+        amount: 15000,
+        method: "Cash",
+        paymentDate: "2026-03-18",
+        reference: "RCPT-2",
+        notes: "",
+      }),
+      toPayment({ ...apiPayment, id: "payment-003", saleId: "sale-missing", amount: 5000 }),
+    ];
+    const rows = derivePaymentRows(
+      [sale(), sale({ id: "sale-002", customerName: "Neha Kulkarni", phone: "+91 90000 00000" })],
+      receipts,
+    );
+    // Bookings without receipts and receipts for unknown sales are left out.
+    expect(rows).toHaveLength(1);
+    const row = rows[0]!;
+    expect(row.id).toBe("sale-001");
+    expect(row.customerName).toBe("Ravi Deshmukh");
+    expect(row.packageName).toBe("Kashmir Delight");
+    expect(row.totalAmount).toBe(80000);
+    expect(row.amountPaid).toBe(65000);
+    expect(row.remainingAmount).toBe(15000);
+    expect(row.status).toBe("Partially Paid");
+    // The newest receipt supplies the row's headline date, method and reference.
+    expect(row.paymentDate).toBe("2026-03-18");
+    expect(row.method).toBe("Cash");
+    expect(row.reference).toBe("RCPT-2");
+    expect(row.history.map((entry) => entry.id)).toEqual(["payment-002", "payment-001"]);
+    expect(row.history[1]).toEqual({
+      id: "payment-001",
+      amount: 30000,
+      date: "2026-03-05",
+      method: "UPI",
+      reference: "UTR-8842",
+      notes: "Second installment",
+    });
+  });
+});
+
+describe("confirmed clients translation", () => {
+  const apiConfirmedClient: ApiConfirmedClient = {
+    id: "client-001",
+    fullName: "Asha Rao",
+    phone: "+91 98765 43210",
+    email: "asha@example.test",
+    address: "12 Lake View Road",
+    travellers: 2,
+    emergencyContact: "+91 90000 00000",
+    packageId: "kashmir-honeymoon",
+    departureCity: "Mumbai",
+    startDate: "2026-04-12",
+    endDate: "2026-04-16",
+    days: 5,
+    nights: 4,
+    hotel: "Houseboat",
+    transport: "Tempo traveller",
+    pickup: "Srinagar airport",
+    inclusions: "Houseboat stay, Breakfast",
+    exclusions: "Flights",
+    specialInstructions: "Late arrival",
+    notes: "Anniversary trip",
+    totalAmount: 80000,
+    advanceReceived: 20000,
+    remainingAmount: 60000,
+    paymentStatus: "Partially Paid",
+    documents: [{ id: "doc-001", name: "Flight ticket", kind: "ticket" }],
+    createdAt: "2026-02-10T09:00:00.000Z",
+    updatedAt: "2026-02-10T09:00:00.000Z",
+  };
+
+  const client = (overrides: Partial<ConfirmedClient> = {}): ConfirmedClient => ({
+    ...toConfirmedClient(apiConfirmedClient),
+    ...overrides,
+  });
+
+  it("maps the API record onto the CRM view model with its derived balance", () => {
+    const record = toConfirmedClient(apiConfirmedClient);
+    expect(record).toEqual({
+      id: "client-001",
+      fullName: "Asha Rao",
+      phone: "+91 98765 43210",
+      email: "asha@example.test",
+      address: "12 Lake View Road",
+      travellers: 2,
+      emergencyContact: "+91 90000 00000",
+      packageId: "kashmir-honeymoon",
+      // The API stores the slug only; labels arrive from the catalogs later.
+      packageName: "kashmir-honeymoon",
+      destination: "",
+      departureCity: "Mumbai",
+      startDate: "2026-04-12",
+      endDate: "2026-04-16",
+      days: 5,
+      nights: 4,
+      hotel: "Houseboat",
+      transport: "Tempo traveller",
+      pickup: "Srinagar airport",
+      inclusions: "Houseboat stay, Breakfast",
+      exclusions: "Flights",
+      specialInstructions: "Late arrival",
+      notes: "Anniversary trip",
+      totalAmount: 80000,
+      advanceReceived: 20000,
+      remainingAmount: 60000,
+      paymentStatus: "Partially Paid",
+      documents: [{ id: "doc-001", name: "Flight ticket", kind: "ticket" }],
+    });
+    expect(
+      toConfirmedClient({ ...apiConfirmedClient, paymentStatus: "Refunded" as never })
+        .paymentStatus,
+    ).toBe("Pending");
+    expect(toConfirmedClient({ ...apiConfirmedClient, paymentStatus: "Paid" }).paymentStatus).toBe(
+      "Paid",
+    );
+  });
+
+  it("resolves the package title and destination name, keeping an unknown slug visible", () => {
+    const packages = [toPackage(apiPackage)];
+    const destinations = [toDestination(apiDestination)];
+    const resolved = withConfirmedClientLabels([client()], packages, destinations);
+    expect(resolved[0]?.packageName).toBe("Kashmir Honeymoon");
+    expect(resolved[0]?.destination).toBe("Kashmir");
+
+    // A package deleted from the catalog still shows its slug instead of a blank row.
+    const missing = withConfirmedClientLabels(
+      [client({ packageId: "retired-package" })],
+      packages,
+      destinations,
+    );
+    expect(missing[0]?.packageName).toBe("retired-package");
+    expect(missing[0]?.destination).toBe("");
+  });
+
+  it("sends only editable fields and never the server-owned balance", () => {
+    const payload = confirmedClientPayload(
+      client({
+        fullName: "  Asha Rao  ",
+        phone: " +91 98765 43210 ",
+        email: " asha@example.test ",
+        address: "  12 Lake View Road  ",
+        travellers: 2.9,
+        emergencyContact: " +91 90000 00000 ",
+        packageId: " kashmir-honeymoon ",
+        departureCity: " Mumbai ",
+        startDate: " 2026-04-12 ",
+        endDate: " 2026-04-16 ",
+        days: 5.8,
+        nights: 4.2,
+        hotel: " Houseboat ",
+        transport: " Tempo traveller ",
+        pickup: " Srinagar airport ",
+        inclusions: " Houseboat stay, Breakfast ",
+        exclusions: " Flights ",
+        specialInstructions: " Late arrival ",
+        notes: " Anniversary trip ",
+        totalAmount: 80000.7,
+        advanceReceived: 20000.2,
+        documents: [{ id: "doc-001", name: " Flight ticket ", kind: "ticket" }],
+      }),
+    );
+    expect(payload).toEqual({
+      fullName: "Asha Rao",
+      phone: "+91 98765 43210",
+      email: "asha@example.test",
+      address: "12 Lake View Road",
+      travellers: 2,
+      emergencyContact: "+91 90000 00000",
+      packageId: "kashmir-honeymoon",
+      departureCity: "Mumbai",
+      startDate: "2026-04-12",
+      endDate: "2026-04-16",
+      days: 5,
+      nights: 4,
+      hotel: "Houseboat",
+      transport: "Tempo traveller",
+      pickup: "Srinagar airport",
+      inclusions: "Houseboat stay, Breakfast",
+      exclusions: "Flights",
+      specialInstructions: "Late arrival",
+      notes: "Anniversary trip",
+      totalAmount: 80000,
+      advanceReceived: 20000,
+      documents: [{ id: "doc-001", name: "Flight ticket", kind: "ticket" }],
+    });
+    // The API derives the balance from the two amounts, so nothing derived is sent back.
+    expect(Object.keys(payload)).not.toContain("remainingAmount");
+    expect(Object.keys(payload)).not.toContain("paymentStatus");
+    expect(Object.keys(payload)).not.toContain("packageName");
+    expect(Object.keys(payload)).not.toContain("destination");
+    expect(Object.keys(payload)).not.toContain("id");
+    expect(confirmedClientUpdatePayload(client())).toEqual(confirmedClientPayload(client()));
   });
 });

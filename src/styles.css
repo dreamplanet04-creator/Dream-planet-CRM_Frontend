@@ -220,3 +220,44 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/*
+ * Tour confirmation printing. `TourPrintPortal` mounts `.crm-print-layer` directly
+ * under <body>, so printing shows only that layer: the rest of the CRM is hidden,
+ * the preview toolbar (`.crm-print-hide`) disappears, and the A4 sheet flattens to
+ * fill the page margins.
+ */
+@media print {
+  @page {
+    margin: 14mm;
+  }
+
+  body {
+    background: #fff;
+  }
+
+  body > *:not(.crm-print-layer) {
+    display: none !important;
+  }
+
+  .crm-print-layer {
+    position: static !important;
+    inset: auto !important;
+    z-index: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+
+  .crm-print-hide {
+    display: none !important;
+  }
+
+  .crm-tour-sheet {
+    max-width: none !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    color: #000 !important;
+  }
+}

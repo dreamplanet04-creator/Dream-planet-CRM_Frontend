@@ -7,6 +7,7 @@ import {
   useEnquiriesCatalog,
   useFormSettingsCatalog,
   usePackagesCatalog,
+  usePaymentsCatalog,
 } from "@/lib/crm/catalog";
 import { createSeed } from "@/lib/crm/seed";
 import type { City, Destination, Enquiry, TravelPackage } from "@/lib/crm/types";
@@ -208,5 +209,85 @@ describe("catalog hooks (demo mode)", () => {
       });
     });
     expect(result.current.items.some((form) => form.id === "custom-form")).toBe(true);
+  });
+
+  it("records, edits and removes demo receipts against a seeded sale", async () => {
+    const { result } = renderHook(() => usePaymentsCatalog());
+    expect(result.current.usingApi).toBe(false);
+    expect(result.current.loading).toBe(false);
+    expect(result.current.error).toBeNull();
+    expect(result.current.items.length).toBeGreaterThan(0);
+
+    // The seeded receipt for this customer already counts the advance as received.
+    await act(async () => {
+      await result.current.create({
+        saleId: "SALE-001",
+        amount: 85000,
+        method: "UPI",
+        paymentDate: "2027-01-02",
+        reference: "UTR-DEMO-1",
+        notes: "  Second instalment  ",
+      });
+    });
+    const seeded = () => result.current.items.find((item) => item.phone === "+91 90000 00006");
+    const row = seeded()!;
+    expect(row.id).toBe("PAY-001");
+    expect(row.amountPaid).toBe(185000);
+    expect(row.remainingAmount).toBe(100000);
+    expect(row.status).toBe("Partially Paid");
+    expect(row.history).toHaveLength(2);
+    // The newest receipt heads the row and its notes are trimmed.
+    expect(row.paymentDate).toBe("2027-01-02");
+    expect(row.method).toBe("UPI");
+    expect(row.history[0]).toMatchObject({
+      amount: 85000,
+      date: "2027-01-02",
+      method: "UPI",
+      reference: "UTR-DEMO-1",
+      notes: "Second instalment",
+    });
+    const created = row.history[0]!;
+
+    // Editing a receipt excludes its own amount from the outstanding balance.
+    await expect(
+      result.current.update(created.id, {
+        saleId: "SALE-001",
+        amount: 200000,
+        method: "UPI",
+        paymentDate: "2027-01-02",
+        reference: "",
+        notes: "",
+      }),
+    ).rejects.toThrow("Payment amount cannot exceed the outstanding balance (185000)");
+
+    await act(async () => {
+      await result.current.update(created.id, {
+        saleId: "SALE-001",
+        amount: 100000,
+        method: "Cash",
+        paymentDate: "2027-01-02",
+        reference: "CASH-1",
+        notes: "",
+      });
+    });
+    const edited = seeded()!;
+    expect(edited.amountPaid).toBe(200000);
+    expect(edited.remainingAmount).toBe(85000);
+    expect(edited.history[0]).toMatchObject({ id: created.id, amount: 100000, method: "Cash" });
+
+    // Removing the newest receipt recalculates the balance from the remaining history.
+    await act(async () => {
+      await result.current.remove(created.id);
+    });
+    const afterFirstDelete = seeded()!;
+    expect(afterFirstDelete.amountPaid).toBe(100000);
+    expect(afterFirstDelete.remainingAmount).toBe(185000);
+    expect(afterFirstDelete.history).toHaveLength(1);
+
+    // Once nothing is received on record the booking leaves the payments table.
+    await act(async () => {
+      await result.current.remove("H-001");
+    });
+    expect(seeded()).toBeUndefined();
   });
 });
