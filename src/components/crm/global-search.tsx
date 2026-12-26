@@ -10,14 +10,17 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command";
-import { useDb } from "@/lib/crm/store";
+import {
+  useCitiesCatalog,
+  useDestinationsCatalog,
+  useEnquiriesCatalog,
+  usePackagesCatalog,
+} from "@/lib/crm/catalog";
 
 import { navGroups } from "./nav";
 
 export function GlobalSearch() {
   const [open, setOpen] = useState(false);
-  const navigate = useNavigate();
-  const db = useDb();
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -29,11 +32,6 @@ export function GlobalSearch() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
-
-  const go = (fn: () => unknown) => {
-    setOpen(false);
-    void fn();
-  };
 
   return (
     <>
@@ -50,73 +48,98 @@ export function GlobalSearch() {
         </kbd>
       </button>
       <CommandDialog open={open} onOpenChange={setOpen}>
-        <CommandInput placeholder="Search pages, destinations, packages, enquiries…" />
-        <CommandList>
-          <CommandEmpty>No results found.</CommandEmpty>
-          <CommandGroup heading="Go to">
-            {navGroups.flatMap((g) =>
-              g.items.map((item) => (
-                <CommandItem
-                  key={item.to}
-                  value={`go ${item.title}`}
-                  onSelect={() => go(() => navigate({ to: item.to }))}
-                >
-                  <item.icon className="size-4" />
-                  {item.title}
-                </CommandItem>
-              )),
-            )}
-          </CommandGroup>
-          <CommandGroup heading="Packages">
-            {db.packages.map((p) => (
-              <CommandItem
-                key={p.id}
-                value={`package ${p.title} ${p.id}`}
-                onSelect={() => go(() => navigate({ to: "/packages/$id", params: { id: p.id } }))}
-              >
-                <Package className="size-4" />
-                {p.title}
-              </CommandItem>
-            ))}
-          </CommandGroup>
-          <CommandGroup heading="Destinations">
-            {db.destinations.map((d) => (
-              <CommandItem
-                key={d.id}
-                value={`destination ${d.name} ${d.id}`}
-                onSelect={() => go(() => navigate({ to: "/destinations", search: { q: d.name } }))}
-              >
-                <Map className="size-4" />
-                {d.name}
-              </CommandItem>
-            ))}
-          </CommandGroup>
-          <CommandGroup heading="Departure cities">
-            {db.cities.map((c) => (
-              <CommandItem
-                key={c.id}
-                value={`city ${c.name} ${c.code}`}
-                onSelect={() => go(() => navigate({ to: "/departure-cities", search: { q: c.name } }))}
-              >
-                <PlaneTakeoff className="size-4" />
-                {c.name} · {c.code}
-              </CommandItem>
-            ))}
-          </CommandGroup>
-          <CommandGroup heading="Enquiries">
-            {db.enquiries.map((e) => (
-              <CommandItem
-                key={e.id}
-                value={`enquiry ${e.id} ${e.name} ${e.type}`}
-                onSelect={() => go(() => navigate({ to: "/enquiries", search: { view: e.id } }))}
-              >
-                <Inbox className="size-4" />
-                {e.id} · {e.name}
-              </CommandItem>
-            ))}
-          </CommandGroup>
-        </CommandList>
+        <SearchResults onDone={() => setOpen(false)} />
       </CommandDialog>
+    </>
+  );
+}
+
+/**
+ * The command list lives in its own component so the catalog reads behind it
+ * (and, in API mode, their network requests) only start once the palette is
+ * opened. The catalogs are shared with the list screens, so a record opened
+ * here is already in memory there.
+ */
+function SearchResults({ onDone }: { onDone: () => void }) {
+  const navigate = useNavigate();
+  const packages = usePackagesCatalog();
+  const destinations = useDestinationsCatalog();
+  const cities = useCitiesCatalog();
+  const enquiries = useEnquiriesCatalog();
+
+  const go = (fn: () => unknown) => {
+    onDone();
+    void fn();
+  };
+
+  return (
+    <>
+      <CommandInput placeholder="Search pages, destinations, packages, enquiries…" />
+      <CommandList>
+        <CommandEmpty>No results found.</CommandEmpty>
+        <CommandGroup heading="Go to">
+          {navGroups.flatMap((g) =>
+            g.items.map((item) => (
+              <CommandItem
+                key={item.to}
+                value={`go ${item.title}`}
+                onSelect={() => go(() => navigate({ to: item.to }))}
+              >
+                <item.icon className="size-4" />
+                {item.title}
+              </CommandItem>
+            )),
+          )}
+        </CommandGroup>
+        <CommandGroup heading="Packages">
+          {packages.items.map((p) => (
+            <CommandItem
+              key={p.id}
+              value={`package ${p.title} ${p.id}`}
+              onSelect={() => go(() => navigate({ to: "/packages/$id", params: { id: p.id } }))}
+            >
+              <Package className="size-4" />
+              {p.title}
+            </CommandItem>
+          ))}
+        </CommandGroup>
+        <CommandGroup heading="Destinations">
+          {destinations.items.map((d) => (
+            <CommandItem
+              key={d.id}
+              value={`destination ${d.name} ${d.id}`}
+              onSelect={() => go(() => navigate({ to: "/destinations", search: { q: d.name } }))}
+            >
+              <Map className="size-4" />
+              {d.name}
+            </CommandItem>
+          ))}
+        </CommandGroup>
+        <CommandGroup heading="Departure cities">
+          {cities.items.map((c) => (
+            <CommandItem
+              key={c.id}
+              value={`city ${c.name} ${c.code}`}
+              onSelect={() => go(() => navigate({ to: "/departure-cities", search: { q: c.name } }))}
+            >
+              <PlaneTakeoff className="size-4" />
+              {c.name} · {c.code}
+            </CommandItem>
+          ))}
+        </CommandGroup>
+        <CommandGroup heading="Enquiries">
+          {enquiries.items.map((e) => (
+            <CommandItem
+              key={e.id}
+              value={`enquiry ${e.id} ${e.name} ${e.type}`}
+              onSelect={() => go(() => navigate({ to: "/enquiries", search: { view: e.id } }))}
+            >
+              <Inbox className="size-4" />
+              {e.id} · {e.name}
+            </CommandItem>
+          ))}
+        </CommandGroup>
+      </CommandList>
     </>
   );
 }

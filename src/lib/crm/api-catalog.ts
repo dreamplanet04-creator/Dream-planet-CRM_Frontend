@@ -32,6 +32,7 @@ import type {
   Review,
   ReviewStatus,
   SaleRecord,
+  Settings,
   TravelPackage,
 } from "./types";
 
@@ -115,6 +116,8 @@ export interface ApiEnquiry {
   phone: string;
   email: string;
   destinationId: string;
+  /** Manually entered destination; absent on enquiries stored before it existed. */
+  customDestination?: string;
   packageId: string;
   /** Captured by the public Website forms; the CRM doesn't edit it yet. */
   departureCityId?: string;
@@ -156,6 +159,56 @@ export interface ApiFormSetting {
   updatedAt?: string;
 }
 
+export interface ApiSocialLink {
+  label: string;
+  url: string;
+}
+
+/** The four editable settings groups stored in the `settings/general` document. */
+export interface ApiSettingsGroups {
+  business: {
+    name: string;
+    tagline: string;
+    phone: string;
+    otherPhones: string;
+    email: string;
+    address: string;
+    whatsapp: string;
+    website: string;
+  };
+  social: {
+    instagram: string;
+    facebook: string;
+    youtube: string;
+    other: ApiSocialLink[];
+  };
+  seo: {
+    title: string;
+    description: string;
+    /** Media key of the R2 image record, or `""` when no social image is set. */
+    image: string;
+  };
+  website: {
+    headerCtaLabel: string;
+    headerCtaLink: string;
+    headerPhone: string;
+    footerDescription: string;
+    footerCopyright: string;
+    services: string[];
+    popupEnabled: boolean;
+    popupDelaySeconds: number;
+    popupHeading: string;
+    popupDescription: string;
+  };
+}
+
+/** Response of `GET /crm/settings`: the settings groups plus server-owned metadata. */
+export interface ApiSettings extends ApiSettingsGroups {
+  id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface ApiReview {
   id: string;
   name: string;
@@ -163,6 +216,8 @@ export interface ApiReview {
   title: string;
   text: string;
   destinationId: string;
+  /** Manually entered destination; absent on reviews stored before it existed. */
+  customDestination?: string;
   /** Media keys of the photos attached to the review. */
   images: string[];
   status: ReviewStatus;
@@ -327,6 +382,7 @@ export interface EnquiryPayload {
   phone: string;
   email: string;
   destinationId: string;
+  customDestination: string;
   packageId: string;
   status: EnquiryStatus;
   message: string;
@@ -355,6 +411,9 @@ export interface FormSettingPayload {
 
 export type FormSettingUpdatePayload = Omit<FormSettingPayload, "id">;
 
+/** Body for `PATCH /crm/settings`. Ids and timestamps are owned by the API. */
+export type SettingsPayload = ApiSettingsGroups;
+
 /** Body for `POST /crm/reviews`. Ids and timestamps are owned by the API. */
 export interface ReviewPayload {
   name: string;
@@ -362,6 +421,7 @@ export interface ReviewPayload {
   title: string;
   text: string;
   destinationId: string;
+  customDestination: string;
   images: string[];
   status: ReviewStatus;
   featured: boolean;
@@ -710,7 +770,9 @@ export function toEnquiry(api: ApiEnquiry): Enquiry {
     phone: api.phone,
     email: api.email,
     destinationId: api.destinationId,
+    customDestination: api.customDestination ?? "",
     packageId: api.packageId,
+    departureCityId: api.departureCityId ?? "",
     submittedAt: api.submittedAt,
     status: enquiryStatus(api.status),
     fields: api.fields.map((field) => ({ label: field.label, value: field.value })),
@@ -724,6 +786,8 @@ export function toEnquiry(api: ApiEnquiry): Enquiry {
  * Builds the create/update body. `departureCityId` is deliberately never sent so a
  * city captured by the public Website form isn't cleared by a CRM edit, and
  * server-owned fields (`id`, `submittedAt`) are left out entirely.
+ * `customDestination` is sent so an edit can switch between a listed and a manual
+ * destination; an empty string clears the manual one.
  */
 export function enquiryPayload(record: Enquiry): EnquiryPayload {
   return {
@@ -732,6 +796,7 @@ export function enquiryPayload(record: Enquiry): EnquiryPayload {
     phone: record.phone.trim(),
     email: record.email.trim(),
     destinationId: record.destinationId.trim(),
+    customDestination: (record.customDestination ?? "").trim(),
     packageId: record.packageId.trim(),
     status: enquiryStatus(record.status),
     message: record.message.trim(),
@@ -812,6 +877,99 @@ export function formSettingUpdatePayload(record: FormSetting): FormSettingUpdate
 }
 
 // ---------------------------------------------------------------------------
+// General settings
+// ---------------------------------------------------------------------------
+
+/**
+ * Maps the backend `settings/general` document onto the CRM view model. The SEO
+ * image is stored as a media key and resolved to its R2 URL here.
+ */
+export function toSettings(api: ApiSettings): Settings {
+  return {
+    business: {
+      name: api.business.name,
+      tagline: api.business.tagline,
+      phone: api.business.phone,
+      otherPhones: api.business.otherPhones,
+      email: api.business.email,
+      address: api.business.address,
+      whatsapp: api.business.whatsapp,
+      website: api.business.website,
+    },
+    social: {
+      instagram: api.social.instagram,
+      facebook: api.social.facebook,
+      youtube: api.social.youtube,
+      other: api.social.other.map((link) => ({ label: link.label, url: link.url })),
+    },
+    seo: {
+      title: api.seo.title,
+      description: api.seo.description,
+      image: mediaKeyToUrl(api.seo.image),
+    },
+    website: {
+      headerCtaLabel: api.website.headerCtaLabel,
+      headerCtaLink: api.website.headerCtaLink,
+      headerPhone: api.website.headerPhone,
+      footerDescription: api.website.footerDescription,
+      footerCopyright: api.website.footerCopyright,
+      services: [...api.website.services],
+      popupEnabled: api.website.popupEnabled,
+      popupDelaySeconds: api.website.popupDelaySeconds,
+      popupHeading: api.website.popupHeading,
+      popupDescription: api.website.popupDescription,
+    },
+  };
+}
+
+/**
+ * Builds the `PATCH /crm/settings` body. Every group is sent trimmed, the SEO
+ * image goes back as its media key (never the R2 URL), and completely blank
+ * social links are dropped so empty editor rows aren't rejected by the API.
+ */
+export function settingsPayload(settings: Settings): SettingsPayload {
+  return {
+    business: {
+      name: settings.business.name.trim(),
+      tagline: settings.business.tagline.trim(),
+      phone: settings.business.phone.trim(),
+      otherPhones: settings.business.otherPhones.trim(),
+      email: settings.business.email.trim(),
+      address: settings.business.address.trim(),
+      whatsapp: settings.business.whatsapp.trim(),
+      website: settings.business.website.trim(),
+    },
+    social: {
+      instagram: settings.social.instagram.trim(),
+      facebook: settings.social.facebook.trim(),
+      youtube: settings.social.youtube.trim(),
+      other: settings.social.other
+        .map((link) => ({ label: link.label.trim(), url: link.url.trim() }))
+        .filter((link) => link.label.length > 0 || link.url.length > 0),
+    },
+    seo: {
+      title: settings.seo.title.trim(),
+      description: settings.seo.description.trim(),
+      image: mediaUrlToKey(settings.seo.image),
+    },
+    website: {
+      headerCtaLabel: settings.website.headerCtaLabel.trim(),
+      headerCtaLink: settings.website.headerCtaLink.trim(),
+      headerPhone: settings.website.headerPhone.trim(),
+      footerDescription: settings.website.footerDescription.trim(),
+      footerCopyright: settings.website.footerCopyright.trim(),
+      services: settings.website.services
+        .map((service) => service.trim())
+        .filter((service) => service.length > 0),
+      popupEnabled: settings.website.popupEnabled,
+      popupDelaySeconds: settings.website.popupDelaySeconds,
+      popupHeading: settings.website.popupHeading.trim(),
+      popupDescription: settings.website.popupDescription.trim(),
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Reviews
 // ---------------------------------------------------------------------------
 
@@ -834,6 +992,7 @@ export function toReview(api: ApiReview): Review {
     title: api.title,
     text: api.text,
     destinationId: api.destinationId,
+    customDestination: api.customDestination ?? "",
     images: api.images.map((key) => mediaKeyToUrl(key)).filter((url) => url.length > 0),
     createdAt: api.createdAt,
     status: reviewStatus(api.status),
@@ -854,6 +1013,7 @@ export function reviewPayload(record: Review): ReviewPayload {
     title: record.title.trim(),
     text: record.text.trim(),
     destinationId: record.destinationId.trim(),
+    customDestination: (record.customDestination ?? "").trim(),
     images: record.images.map((url) => mediaUrlToKey(url)).filter((key) => key.length > 0),
     status: reviewStatus(record.status),
     featured: record.featured,
@@ -861,13 +1021,16 @@ export function reviewPayload(record: Review): ReviewPayload {
 }
 
 /**
- * Builds the update body. Photos are deliberately left out: the CRM editor has no
- * image field, and a key that didn't resolve through the media library was dropped
- * from the view model, so sending `images` back would delete it from the record.
+ * Builds the update body. Photos are only sent when the editor changed them: a
+ * media key that didn't resolve through the media library is dropped from the view
+ * model, so an ordinary text edit must not send `images` back and delete those keys.
  */
-export function reviewUpdatePayload(record: Review): ReviewUpdatePayload {
-  const { images: _images, ...payload } = reviewPayload(record);
-  return payload;
+export function reviewUpdatePayload(
+  record: Review,
+  options: { includeImages?: boolean } = {},
+): ReviewUpdatePayload {
+  const { images, ...payload } = reviewPayload(record);
+  return options.includeImages ? { ...payload, images } : payload;
 }
 
 // ---------------------------------------------------------------------------

@@ -22,6 +22,7 @@ import {
   reviewPayload,
   reviewUpdatePayload,
   setMediaUrlOverrides,
+  settingsPayload,
   toCity,
   toConfirmedClient,
   toDestination,
@@ -31,6 +32,7 @@ import {
   toPackage,
   toPayment,
   toReview,
+  toSettings,
   withConfirmedClientLabels,
   type ApiConfirmedClient,
   type ApiDestination,
@@ -39,6 +41,7 @@ import {
   type ApiPackage,
   type ApiPayment,
   type ApiReview,
+  type ApiSettings,
   type PaymentPayload,
 } from "@/lib/crm/api-catalog";
 import type {
@@ -347,6 +350,30 @@ describe("enquiries translation", () => {
     expect(enquiry.status).toBe("New");
   });
 
+  it("maps custom destinations and keeps legacy records compatible", () => {
+    const custom = toEnquiry({
+      ...apiEnquiry,
+      destinationId: "",
+      customDestination: "Japan",
+      departureCityId: "mumbai",
+    });
+    expect(custom.customDestination).toBe("Japan");
+    expect(custom.destinationId).toBe("");
+    expect(custom.departureCityId).toBe("mumbai");
+    expect(enquiryPayload(custom)).toMatchObject({
+      destinationId: "",
+      customDestination: "Japan",
+    });
+    expect("departureCityId" in enquiryPayload(custom)).toBe(false);
+
+    // Enquiries stored before custom destinations existed load with an empty value.
+    const legacy = toEnquiry(apiEnquiry);
+    expect(legacy.customDestination).toBe("");
+    expect(enquiryPayload({ ...legacy, customDestination: "  Vietnam  " }).customDestination).toBe(
+      "Vietnam",
+    );
+  });
+
   it("trims the payload and never sends server-owned or Website-owned fields", () => {
     const record: Enquiry = {
       ...toEnquiry(apiEnquiry),
@@ -371,6 +398,7 @@ describe("enquiries translation", () => {
       phone: "+91 98765 43210",
       email: "asha@example.test",
       destinationId: "kashmir",
+      customDestination: "",
       packageId: "kashmir-honeymoon",
       status: "New",
       message: "Looking for a March trip.",
@@ -530,6 +558,26 @@ describe("reviews translation", () => {
     expect(toReview({ ...apiReview, status: "published" }).status).toBe("published");
   });
 
+  it("maps a custom destination and sends it back on save", () => {
+    const custom = toReview({
+      ...apiReview,
+      destinationId: "",
+      customDestination: "Japan",
+    });
+    expect(custom.destinationId).toBe("");
+    expect(custom.customDestination).toBe("Japan");
+    expect(reviewPayload(custom)).toMatchObject({
+      destinationId: "",
+      customDestination: "Japan",
+    });
+
+    // Reviews stored before custom destinations existed load with an empty value.
+    expect(toReview(apiReview).customDestination).toBe("");
+    expect(
+      reviewPayload({ ...toReview(apiReview), customDestination: "  Vietnam  " }).customDestination,
+    ).toBe("Vietnam");
+  });
+
   it("sends trimmed fields and media keys on create, never server-owned fields", () => {
     const record: Review = {
       ...toReview(apiReview),
@@ -547,6 +595,7 @@ describe("reviews translation", () => {
       title: "A week in paradise",
       text: "Dal Lake at sunrise was unforgettable.",
       destinationId: "kashmir",
+      customDestination: "",
       images: [IMAGE_KEY],
       status: "published",
       featured: true,
@@ -562,9 +611,23 @@ describe("reviews translation", () => {
     expect(reviewPayload({ ...record, rating: 0.4 }).rating).toBe(1);
     const update = reviewUpdatePayload(record);
     expect(update).toMatchObject({ name: "Neha Kulkarni", rating: 5, status: "pending" });
-    // A CRM edit must never clear photos, even keys that failed to resolve.
+    // A plain text edit must never clear photos, even keys that failed to resolve.
     expect("images" in update).toBe(false);
     expect("id" in update).toBe(false);
+  });
+
+  it("sends media keys back when the editor changed the photos", () => {
+    const record: Review = { ...toReview(apiReview), images: [IMAGE_URL] };
+    const update = reviewUpdatePayload(record, { includeImages: true });
+    // The photo URL goes back as the media key the API validates.
+    expect(update.images).toEqual([IMAGE_KEY]);
+    expect("id" in update).toBe(false);
+    expect("createdAt" in update).toBe(false);
+    // Clearing the gallery in the editor sends an empty list, not a missing field.
+    expect(reviewUpdatePayload({ ...record, images: [] }, { includeImages: true }).images).toEqual(
+      [],
+    );
+    expect("images" in reviewUpdatePayload({ ...record, images: [] })).toBe(false);
   });
 });
 
@@ -856,5 +919,99 @@ describe("confirmed clients translation", () => {
     expect(Object.keys(payload)).not.toContain("destination");
     expect(Object.keys(payload)).not.toContain("id");
     expect(confirmedClientUpdatePayload(client())).toEqual(confirmedClientPayload(client()));
+  });
+});
+
+const apiSettings: ApiSettings = {
+  id: "general",
+  business: {
+    name: "Dream Planet Travel Agency",
+    tagline: "Travel for your soul",
+    phone: "8390880831",
+    otherPhones: "8983269562, 8850796538",
+    email: "info@dreamplanettravel.in",
+    address: "Virar West, Maharashtra",
+    whatsapp: "918390880831",
+    website: "www.dreamplanettravel.in",
+  },
+  social: {
+    instagram: "https://instagram.com/dreamplanet",
+    facebook: "",
+    youtube: "",
+    other: [{ label: "Travel blog", url: "https://blog.dreamplanet.test" }],
+  },
+  seo: { title: "Dream Planet", description: "Cinematic journeys.", image: IMAGE_KEY },
+  website: {
+    headerCtaLabel: "Plan Your Trip",
+    headerCtaLink: "/plan",
+    headerPhone: "8390880831",
+    footerDescription: "Journeys planned personally from Virar West.",
+    footerCopyright: "© 2026 Dream Planet Travel Agency",
+    services: ["Group Tours", "Forex"],
+    popupEnabled: true,
+    popupDelaySeconds: 8,
+    popupHeading: "A journey shaped around you.",
+    popupDescription: "Tell us what inspires you.",
+  },
+  updatedAt: "2026-01-02T00:00:00.000Z",
+};
+
+describe("settings translation", () => {
+  it("resolves the SEO media key to its R2 URL and sends the key back", () => {
+    const settings = toSettings(apiSettings);
+    expect(settings.seo.image).toBe(IMAGE_URL);
+    expect(settings.business.name).toBe("Dream Planet Travel Agency");
+    expect(settings.social.other).toEqual([
+      { label: "Travel blog", url: "https://blog.dreamplanet.test" },
+    ]);
+    expect(settings.website.services).toEqual(["Group Tours", "Forex"]);
+
+    const payload = settingsPayload(settings);
+    expect(payload.seo.image).toBe(IMAGE_KEY);
+    expect(payload.seo.image).not.toBe(IMAGE_URL);
+    // Only the four editable groups are sent; server-owned metadata stays out.
+    expect(Object.keys(payload).sort()).toEqual(["business", "seo", "social", "website"]);
+    expect("id" in payload).toBe(false);
+  });
+
+  it("trims every field and drops blank social links, services and images", () => {
+    const settings = toSettings(apiSettings);
+    const payload = settingsPayload({
+      ...settings,
+      business: { ...settings.business, name: "  Dream Planet  ", address: " Virar West " },
+      social: {
+        ...settings.social,
+        instagram: "  https://instagram.com/dreamplanet  ",
+        other: [
+          { label: "  Travel blog  ", url: " https://blog.dreamplanet.test " },
+          { label: "", url: "" },
+          { label: "   ", url: "   " },
+        ],
+      },
+      seo: { ...settings.seo, image: "" },
+      website: {
+        ...settings.website,
+        headerCtaLabel: " Plan Your Trip ",
+        services: [" Group Tours ", "", "   ", "Forex"],
+      },
+    });
+    expect(payload.business.name).toBe("Dream Planet");
+    expect(payload.business.address).toBe("Virar West");
+    expect(payload.social.instagram).toBe("https://instagram.com/dreamplanet");
+    expect(payload.social.other).toEqual([
+      { label: "Travel blog", url: "https://blog.dreamplanet.test" },
+    ]);
+    expect(payload.seo.image).toBe("");
+    expect(payload.website.headerCtaLabel).toBe("Plan Your Trip");
+    expect(payload.website.services).toEqual(["Group Tours", "Forex"]);
+  });
+
+  it("sends an empty media key for an image URL that isn't in the library", () => {
+    const settings = toSettings(apiSettings);
+    const payload = settingsPayload({
+      ...settings,
+      seo: { ...settings.seo, image: "https://unknown.test/og.jpg" },
+    });
+    expect(payload.seo.image).toBe("");
   });
 });

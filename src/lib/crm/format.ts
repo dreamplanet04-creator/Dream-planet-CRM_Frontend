@@ -1,4 +1,4 @@
-import { format, parseISO } from "date-fns";
+import { addDays, format, parseISO } from "date-fns";
 
 export const formatINR = (n: number) => "₹" + n.toLocaleString("en-IN");
 
@@ -8,6 +8,19 @@ export function formatDate(iso: string, pattern = "d MMM yyyy") {
     return format(parseISO(iso), pattern);
   } catch {
     return "—";
+  }
+}
+
+/** Today's date as `YYYY-MM-DD`, the form the API stores travel dates in. */
+export const todayIso = () => format(new Date(), "yyyy-MM-dd");
+
+/** Adds calendar days to a `YYYY-MM-DD` date and returns `YYYY-MM-DD` ("" if unusable). */
+export function addDaysIso(iso: string, days: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return "";
+  try {
+    return format(addDays(parseISO(iso), days), "yyyy-MM-dd");
+  } catch {
+    return "";
   }
 }
 

@@ -21,6 +21,7 @@ import {
   reviewUpdatePayload,
   salePayload,
   saleUpdatePayload,
+  settingsPayload,
   toCity,
   toConfirmedClient,
   toDestination,
@@ -30,6 +31,7 @@ import {
   toPayment,
   toReview,
   toSale,
+  toSettings,
   withConfirmedClientLabels,
   withSaleLabels,
   type ApiConfirmedClient,
@@ -41,12 +43,14 @@ import {
   type ApiPayment,
   type ApiReview,
   type ApiSale,
+  type ApiSettings,
   type PaymentPayload,
 } from "./api-catalog";
 import { apiDelete, apiGet, apiPatch, apiPost, errorMessage } from "./api-client";
 import { nowIso, uid } from "./format";
 import { loadMediaLibrary, resetMediaLibrary } from "./media";
 import { removeCity } from "./rules";
+import { attachDemoR2Images, createSeed } from "./seed";
 import { saveDb, useDb } from "./store";
 import type {
   City,
@@ -61,6 +65,7 @@ import type {
   Review,
   ReviewStatus,
   SaleRecord,
+  Settings,
   TravelPackage,
 } from "./types";
 
@@ -190,6 +195,87 @@ const confirmedClientsResource = createResource<ApiConfirmedClient, ConfirmedCli
   { needsMedia: false },
 );
 
+// General settings are a single document (`settings/general`), not a list, so they
+// use their own small resource instead of the list-based catalog resource above.
+interface SettingsState {
+  status: ResourceStatus;
+  settings: Settings | null;
+  error: unknown;
+}
+
+interface SettingsResource {
+  load: () => Promise<void>;
+  refresh: () => Promise<void>;
+  reset: () => void;
+  useValue: () => SettingsState;
+}
+
+function createSettingsResource(path: string): SettingsResource {
+  let state: SettingsState = { status: "idle", settings: null, error: null };
+  let inflight: Promise<void> | null = null;
+  let generation = 0;
+  const listeners = new Set<() => void>();
+  const serverState: SettingsState = { status: "idle", settings: null, error: null };
+
+  function publish(next: SettingsState): void {
+    state = next;
+    for (const listener of listeners) listener();
+  }
+
+  async function load(): Promise<void> {
+    if (inflight) return inflight;
+    publish({ status: "loading", settings: state.settings, error: null });
+    const current = generation;
+    const pending = (async () => {
+      try {
+        // The SEO image is a media key that the UI renders as its R2 URL.
+        await loadMediaLibrary();
+        const record = await apiGet<ApiSettings>(path);
+        if (current !== generation) return;
+        publish({ status: "ready", settings: toSettings(record), error: null });
+      } catch (error) {
+        if (current !== generation) return;
+        publish({ status: "error", settings: null, error });
+      } finally {
+        if (current === generation) inflight = null;
+      }
+    })();
+    inflight = pending;
+    return pending;
+  }
+
+  async function refresh(): Promise<void> {
+    if (inflight) await inflight;
+    await load();
+  }
+
+  /** Drops cached settings so a new session never sees the previous admin's data. */
+  function reset(): void {
+    generation += 1;
+    inflight = null;
+    publish({ status: "idle", settings: null, error: null });
+  }
+
+  function subscribe(listener: () => void): () => void {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  }
+
+  function useValue(): SettingsState {
+    return useSyncExternalStore(
+      subscribe,
+      () => state,
+      () => serverState,
+    );
+  }
+
+  return { load, refresh, reset, useValue };
+}
+
+const settingsResource = createSettingsResource("/crm/settings");
+
 // Signing out (or an expired session) must not leave another admin's catalog data in memory.
 onSessionEnded(() => {
   destinationsResource.reset();
@@ -201,6 +287,7 @@ onSessionEnded(() => {
   salesResource.reset();
   paymentsResource.reset();
   confirmedClientsResource.reset();
+  settingsResource.reset();
   resetMediaLibrary();
 });
 
@@ -716,7 +803,7 @@ export function useFormSettingsCatalog(): CollectionCatalog<FormSetting> & {
 
 export function useReviewsCatalog(): CollectionCatalog<Review> & {
   create: (record: Review) => Promise<void>;
-  update: (record: Review) => Promise<void>;
+  update: (record: Review, options?: { includeImages?: boolean }) => Promise<void>;
   setStatus: (id: string, status: ReviewStatus) => Promise<void>;
   setFeatured: (id: string, featured: boolean) => Promise<void>;
   remove: (id: string) => Promise<void>;
@@ -751,7 +838,7 @@ export function useReviewsCatalog(): CollectionCatalog<Review> & {
     await reviewsResource.refresh();
   }
 
-  async function update(record: Review): Promise<void> {
+  async function update(record: Review, options?: { includeImages?: boolean }): Promise<void> {
     if (!usingApi) {
       const saved: Review = { ...record, createdAt: record.createdAt || nowIso() };
       if (
@@ -766,7 +853,7 @@ export function useReviewsCatalog(): CollectionCatalog<Review> & {
     }
     await apiPatch<ApiReview>(
       `/crm/reviews/${encodeURIComponent(record.id)}`,
-      reviewUpdatePayload(record),
+      reviewUpdatePayload(record, options),
     );
     toast.success("Review updated", { description: "Saved to the Dream Planet API" });
     await reviewsResource.refresh();
@@ -1288,5 +1375,77 @@ export function useConfirmedClientsCatalog(): CollectionCatalog<ConfirmedClient>
     create,
     update,
     remove,
+  };
+}
+
+export interface SettingsCatalog {
+  /** Current settings, or `null` while the API request is still loading or failed. */
+  settings: Settings | null;
+  loading: boolean;
+  /** True when reads and writes go to the API; false for the local demo store. */
+  usingApi: boolean;
+  error: string | null;
+  reload: () => void;
+  save: (settings: Settings) => Promise<void>;
+  restoreDefaults: () => Promise<void>;
+}
+
+/**
+ * General Settings: one document (`settings/general`) shared by the CRM and the
+ * Website. With Firebase configured it is read from and saved to `/crm/settings`;
+ * failures are surfaced as errors and never replaced with demo data. Without
+ * Firebase config the local demo store keeps its original behaviour.
+ */
+export function useSettingsCatalog(): SettingsCatalog {
+  const db = useDb();
+  const apiMode = isFirebaseAuthEnabled();
+  const state = settingsResource.useValue();
+  const attempted = useRef(false);
+  useEffect(() => {
+    if (!apiMode || attempted.current) return;
+    if (state.status === "idle" || state.status === "error") {
+      attempted.current = true;
+      void settingsResource.load();
+    }
+  }, [apiMode, state.status]);
+  // API mode never falls back to browser demo data, even after a failed request.
+  const usingApi = apiMode;
+  const loading = apiMode && (state.status === "idle" || state.status === "loading");
+
+  async function save(settings: Settings): Promise<void> {
+    if (!usingApi) {
+      if (!saveDb((s) => ({ ...s, settings }), "General settings saved")) {
+        throw new Error(STORAGE_ERROR);
+      }
+      return;
+    }
+    await apiPatch<ApiSettings>("/crm/settings", settingsPayload(settings));
+    toast.success("General settings saved", { description: "Saved to the Dream Planet API" });
+    await settingsResource.refresh();
+  }
+
+  async function restoreDefaults(): Promise<void> {
+    if (!usingApi) {
+      // Demo mode restores the seed settings with their demo R2 images attached,
+      // matching what a fresh demo load shows.
+      const restored = attachDemoR2Images(createSeed()).settings;
+      if (!saveDb((s) => ({ ...s, settings: restored }), "Default settings restored")) {
+        throw new Error(STORAGE_ERROR);
+      }
+      return;
+    }
+    await apiPost<ApiSettings>("/crm/settings/restore-defaults", {});
+    toast.success("Default settings restored", { description: "Saved to the Dream Planet API" });
+    await settingsResource.refresh();
+  }
+
+  return {
+    settings: usingApi ? state.settings : db.settings,
+    loading,
+    usingApi,
+    error: apiMode && state.status === "error" ? errorMessage(state.error) : null,
+    reload: () => void settingsResource.refresh(),
+    save,
+    restoreDefaults,
   };
 }

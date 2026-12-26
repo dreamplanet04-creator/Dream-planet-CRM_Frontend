@@ -260,4 +260,30 @@
     box-shadow: none !important;
     color: #000 !important;
   }
+
+  /*
+   * Reports printing. The same `.crm-print-layer` portal hides the CRM shell,
+   * filters and action buttons; the A4 report sheet keeps its sections whole so
+   * summary cards, the trend chart and the trend table are never clipped.
+   */
+  .crm-report-sheet {
+    max-width: none !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    color: #000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .crm-report-block {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .crm-report-sheet .recharts-responsive-container {
+    width: 100% !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
 }

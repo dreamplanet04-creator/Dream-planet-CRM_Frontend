@@ -44,7 +44,14 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { errorMessage, fieldErrors } from "@/lib/crm/api-client";
 import { useDestinationsCatalog, usePackagesCatalog } from "@/lib/crm/catalog";
@@ -97,7 +104,13 @@ function DestinationsPage() {
       (!search.status || d.status === search.status),
   );
   const sorted = sortRows(filtered, search.sort ?? "name", (d, key) =>
-    key === "packages" ? count(d.id) : key === "updated" ? d.updatedAt : key === "country" ? d.country : d.name,
+    key === "packages"
+      ? count(d.id)
+      : key === "updated"
+        ? d.updatedAt
+        : key === "country"
+          ? d.country
+          : d.name,
   );
   const page = paginate(sorted, search.page);
   const editing =
@@ -134,9 +147,12 @@ function DestinationsPage() {
         </Button>
       </PageHeader>
 
-
       <Toolbar>
-        <SearchInput value={search.q ?? ""} onChange={(v) => set({ q: v })} placeholder="Search destinations" />
+        <SearchInput
+          value={search.q ?? ""}
+          onChange={(v) => set({ q: v })}
+          placeholder="Search destinations"
+        />
         <FilterSelect
           label="Region"
           value={search.type}
@@ -171,7 +187,9 @@ function DestinationsPage() {
         ) : page.total === 0 ? (
           <EmptyState
             icon={<Map className="size-5" />}
-            title={destinations.items.length === 0 ? "No destinations yet" : "No destinations match"}
+            title={
+              destinations.items.length === 0 ? "No destinations yet" : "No destinations match"
+            }
             description={
               destinations.items.length === 0
                 ? "Add your first destination to start building packages for it."
@@ -193,19 +211,39 @@ function DestinationsPage() {
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="pl-5">
-                    <SortHead label="Destination" sortKey="name" sort={search.sort ?? "name"} onSort={(sort) => set({ sort })} />
+                    <SortHead
+                      label="Destination"
+                      sortKey="name"
+                      sort={search.sort ?? "name"}
+                      onSort={(sort) => set({ sort })}
+                    />
                   </TableHead>
                   <TableHead>
-                    <SortHead label="Country" sortKey="country" sort={search.sort} onSort={(sort) => set({ sort })} />
+                    <SortHead
+                      label="Country"
+                      sortKey="country"
+                      sort={search.sort}
+                      onSort={(sort) => set({ sort })}
+                    />
                   </TableHead>
                   <TableHead>Region</TableHead>
                   <TableHead>Best time</TableHead>
                   <TableHead>
-                    <SortHead label="Packages" sortKey="packages" sort={search.sort} onSort={(sort) => set({ sort })} />
+                    <SortHead
+                      label="Packages"
+                      sortKey="packages"
+                      sort={search.sort}
+                      onSort={(sort) => set({ sort })}
+                    />
                   </TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>
-                    <SortHead label="Updated" sortKey="updated" sort={search.sort} onSort={(sort) => set({ sort })} />
+                    <SortHead
+                      label="Updated"
+                      sortKey="updated"
+                      sort={search.sort}
+                      onSort={(sort) => set({ sort })}
+                    />
                   </TableHead>
                   <TableHead className="w-12 pr-5" />
                 </TableRow>
@@ -214,11 +252,17 @@ function DestinationsPage() {
                 {page.rows.map((d) => (
                   <TableRow key={d.id}>
                     <TableCell className="pl-5">
-                      <button type="button" onClick={() => set({ view: d.id })} className="flex items-center gap-3 text-left">
+                      <button
+                        type="button"
+                        onClick={() => set({ view: d.id })}
+                        className="flex items-center gap-3 text-left"
+                      >
                         <Thumb src={d.image} alt="" />
                         <span className="min-w-0">
                           <span className="block font-semibold text-foreground">{d.name}</span>
-                          <span className="block whitespace-nowrap text-xs text-muted-foreground">{d.mood || "—"}</span>
+                          <span className="block whitespace-nowrap text-xs text-muted-foreground">
+                            {d.mood || "—"}
+                          </span>
                         </span>
                       </button>
                     </TableCell>
@@ -231,7 +275,9 @@ function DestinationsPage() {
                         {d.status === "published" ? "Published" : "Draft"}
                       </StatusBadge>
                     </TableCell>
-                    <TableCell className="whitespace-nowrap text-muted-foreground">{formatDate(d.updatedAt)}</TableCell>
+                    <TableCell className="whitespace-nowrap text-muted-foreground">
+                      {formatDate(d.updatedAt)}
+                    </TableCell>
                     <TableCell className="pr-5">
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
@@ -244,11 +290,18 @@ function DestinationsPage() {
                             <Pencil className="size-4" /> Edit
                           </DropdownMenuItem>
                           <DropdownMenuItem onSelect={() => togglePublish(d)}>
-                            {d.status === "published" ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                            {d.status === "published" ? (
+                              <EyeOff className="size-4" />
+                            ) : (
+                              <Eye className="size-4" />
+                            )}
                             {d.status === "published" ? "Unpublish" : "Publish"}
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
-                          <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => askDelete(d)}>
+                          <DropdownMenuItem
+                            className="text-destructive focus:text-destructive"
+                            onSelect={() => askDelete(d)}
+                          >
                             <Trash2 className="size-4" /> Delete
                           </DropdownMenuItem>
                         </DropdownMenuContent>
@@ -258,7 +311,13 @@ function DestinationsPage() {
                 ))}
               </TableBody>
             </Table>
-            <Pager current={page.current} pages={page.pages} total={page.total} noun="destination" onPage={(p) => set({ page: p })} />
+            <Pager
+              current={page.current}
+              pages={page.pages}
+              total={page.total}
+              noun="destination"
+              onPage={(p) => set({ page: p })}
+            />
           </>
         )}
       </div>
@@ -445,10 +504,19 @@ function DestinationEditor({
               />
             </Field>
             <Field label="Country" htmlFor="d-country" required error={errors["country"]}>
-              <Input id="d-country" value={d.country} onChange={(e) => patch({ country: e.target.value })} />
+              <Input
+                id="d-country"
+                value={d.country}
+                onChange={(e) => patch({ country: e.target.value })}
+              />
             </Field>
             <Field label="Region">
-              <Select value={d.region} onValueChange={(v) => patch({ region: v === "international" ? "international" : "domestic" })}>
+              <Select
+                value={d.region}
+                onValueChange={(v) =>
+                  patch({ region: v === "international" ? "international" : "domestic" })
+                }
+              >
                 <SelectTrigger aria-label="Region">
                   <SelectValue />
                 </SelectTrigger>
@@ -462,29 +530,180 @@ function DestinationEditor({
               <Input id="d-mood" value={d.mood} onChange={(e) => patch({ mood: e.target.value })} />
             </Field>
             <Field label="Best time to visit" htmlFor="d-best" hint="e.g. Mar – Oct">
-              <Input id="d-best" value={d.bestTime} onChange={(e) => patch({ bestTime: e.target.value })} />
+              <Input
+                id="d-best"
+                value={d.bestTime}
+                onChange={(e) => patch({ bestTime: e.target.value })}
+              />
             </Field>
           </div>
           <Field label="Description" htmlFor="d-desc" required error={errors["description"]}>
-            <Textarea id="d-desc" rows={3} value={d.description} onChange={(e) => patch({ description: e.target.value })} />
+            <Textarea
+              id="d-desc"
+              rows={3}
+              value={d.description}
+              onChange={(e) => patch({ description: e.target.value })}
+            />
           </Field>
-          <Field label="Main image">
-            <ImageField value={d.image} alt={d.name || "Destination"} onChange={(image) => patch({ image })} />
+          <Field
+            label="Main image"
+            hint={
+              usingApi
+                ? "Pick from the Media Library or upload a new image from your device. Uploads go straight to Cloudflare R2 and the Media Library."
+                : undefined
+            }
+          >
+            <ImageField
+              value={d.image}
+              alt={d.name || "Destination"}
+              folder="destinations"
+              usingApi={usingApi}
+              onChange={(image) => patch({ image })}
+            />
           </Field>
           <section className="space-y-3 rounded-lg border border-border p-4">
             <div className="flex items-center justify-between">
-              <div><p className="text-sm font-semibold">Itinerary</p><p className="text-xs text-muted-foreground">Add manual days or attach a PDF; both can be used together.</p></div>
-              <Button type="button" variant="outline" size="sm" onClick={() => patch({ itinerary: [...(d.itinerary ?? []), { day: (d.itinerary?.length ?? 0) + 1, title: "", description: "", activities: "", meals: "", accommodation: "", notes: "" }] })}><Plus className="size-4" />Add day</Button>
+              <div>
+                <p className="text-sm font-semibold">Itinerary</p>
+                <p className="text-xs text-muted-foreground">
+                  Add manual days or attach a PDF; both can be used together.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  patch({
+                    itinerary: [
+                      ...(d.itinerary ?? []),
+                      {
+                        day: (d.itinerary?.length ?? 0) + 1,
+                        title: "",
+                        description: "",
+                        activities: "",
+                        meals: "",
+                        accommodation: "",
+                        notes: "",
+                      },
+                    ],
+                  })
+                }
+              >
+                <Plus className="size-4" />
+                Add day
+              </Button>
             </div>
             {(d.itinerary ?? []).map((day, index) => (
-              <div key={index} className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2">
-                <Field label="Day number"><Input type="number" min="1" value={day.day} onChange={(e) => patch({ itinerary: (d.itinerary ?? []).map((x, i) => i === index ? { ...x, day: Number(e.target.value) } : x) })} /></Field>
-                <Field label="Day title"><Input value={day.title} onChange={(e) => patch({ itinerary: (d.itinerary ?? []).map((x, i) => i === index ? { ...x, title: e.target.value } : x) })} /></Field>
-                <Field label="Description" className="sm:col-span-2"><Textarea rows={2} value={day.description} onChange={(e) => patch({ itinerary: (d.itinerary ?? []).map((x, i) => i === index ? { ...x, description: e.target.value } : x) })} /></Field>
-                <Field label="Activities"><Input value={day.activities} onChange={(e) => patch({ itinerary: (d.itinerary ?? []).map((x, i) => i === index ? { ...x, activities: e.target.value } : x) })} /></Field>
-                <Field label="Meals"><Input value={day.meals} onChange={(e) => patch({ itinerary: (d.itinerary ?? []).map((x, i) => i === index ? { ...x, meals: e.target.value } : x) })} /></Field>
-                <Field label="Accommodation"><Input value={day.accommodation} onChange={(e) => patch({ itinerary: (d.itinerary ?? []).map((x, i) => i === index ? { ...x, accommodation: e.target.value } : x) })} /></Field>
-                <div className="flex items-end justify-between gap-2"><Field label="Additional notes" className="flex-1"><Input value={day.notes} onChange={(e) => patch({ itinerary: (d.itinerary ?? []).map((x, i) => i === index ? { ...x, notes: e.target.value } : x) })} /></Field><Button type="button" variant="ghost" size="icon" className="text-destructive" aria-label={`Remove day ${day.day}`} onClick={() => patch({ itinerary: (d.itinerary ?? []).filter((_, i) => i !== index).map((x, i) => ({ ...x, day: i + 1 })) })}><Trash2 className="size-4" /></Button></div>
+              <div
+                key={index}
+                className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2"
+              >
+                <Field label="Day number">
+                  <Input
+                    type="number"
+                    min="1"
+                    value={day.day}
+                    onChange={(e) =>
+                      patch({
+                        itinerary: (d.itinerary ?? []).map((x, i) =>
+                          i === index ? { ...x, day: Number(e.target.value) } : x,
+                        ),
+                      })
+                    }
+                  />
+                </Field>
+                <Field label="Day title">
+                  <Input
+                    value={day.title}
+                    onChange={(e) =>
+                      patch({
+                        itinerary: (d.itinerary ?? []).map((x, i) =>
+                          i === index ? { ...x, title: e.target.value } : x,
+                        ),
+                      })
+                    }
+                  />
+                </Field>
+                <Field label="Description" className="sm:col-span-2">
+                  <Textarea
+                    rows={2}
+                    value={day.description}
+                    onChange={(e) =>
+                      patch({
+                        itinerary: (d.itinerary ?? []).map((x, i) =>
+                          i === index ? { ...x, description: e.target.value } : x,
+                        ),
+                      })
+                    }
+                  />
+                </Field>
+                <Field label="Activities">
+                  <Input
+                    value={day.activities}
+                    onChange={(e) =>
+                      patch({
+                        itinerary: (d.itinerary ?? []).map((x, i) =>
+                          i === index ? { ...x, activities: e.target.value } : x,
+                        ),
+                      })
+                    }
+                  />
+                </Field>
+                <Field label="Meals">
+                  <Input
+                    value={day.meals}
+                    onChange={(e) =>
+                      patch({
+                        itinerary: (d.itinerary ?? []).map((x, i) =>
+                          i === index ? { ...x, meals: e.target.value } : x,
+                        ),
+                      })
+                    }
+                  />
+                </Field>
+                <Field label="Accommodation">
+                  <Input
+                    value={day.accommodation}
+                    onChange={(e) =>
+                      patch({
+                        itinerary: (d.itinerary ?? []).map((x, i) =>
+                          i === index ? { ...x, accommodation: e.target.value } : x,
+                        ),
+                      })
+                    }
+                  />
+                </Field>
+                <div className="flex items-end justify-between gap-2">
+                  <Field label="Additional notes" className="flex-1">
+                    <Input
+                      value={day.notes}
+                      onChange={(e) =>
+                        patch({
+                          itinerary: (d.itinerary ?? []).map((x, i) =>
+                            i === index ? { ...x, notes: e.target.value } : x,
+                          ),
+                        })
+                      }
+                    />
+                  </Field>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="text-destructive"
+                    aria-label={`Remove day ${day.day}`}
+                    onClick={() =>
+                      patch({
+                        itinerary: (d.itinerary ?? [])
+                          .filter((_, i) => i !== index)
+                          .map((x, i) => ({ ...x, day: i + 1 })),
+                      })
+                    }
+                  >
+                    <Trash2 className="size-4" />
+                  </Button>
+                </div>
               </div>
             ))}
             <div className="rounded-md border border-border p-3">
@@ -542,7 +761,9 @@ function DestinationEditor({
           <div className="flex items-center justify-between gap-4 rounded-lg border border-border px-4 py-3">
             <div>
               <p className="text-sm font-semibold">Visible on the website</p>
-              <p className="text-xs text-muted-foreground">Unpublished destinations stay in the CRM as drafts.</p>
+              <p className="text-xs text-muted-foreground">
+                Unpublished destinations stay in the CRM as drafts.
+              </p>
             </div>
             <Switch
               checked={d.status === "published"}
@@ -551,10 +772,19 @@ function DestinationEditor({
             />
           </div>
           <Field label="SEO title" htmlFor="d-seo-title">
-            <Input id="d-seo-title" value={d.seoTitle} onChange={(e) => patch({ seoTitle: e.target.value })} />
+            <Input
+              id="d-seo-title"
+              value={d.seoTitle}
+              onChange={(e) => patch({ seoTitle: e.target.value })}
+            />
           </Field>
           <Field label="SEO description" htmlFor="d-seo-desc">
-            <Textarea id="d-seo-desc" rows={2} value={d.seoDescription} onChange={(e) => patch({ seoDescription: e.target.value })} />
+            <Textarea
+              id="d-seo-desc"
+              rows={2}
+              value={d.seoDescription}
+              onChange={(e) => patch({ seoDescription: e.target.value })}
+            />
           </Field>
         </div>
         <SheetFooter className="border-t border-border px-6 py-4 sm:justify-end">

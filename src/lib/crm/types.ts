@@ -187,8 +187,13 @@ export interface Enquiry {
   name: string;
   phone: string;
   email: string;
+  /** Listed destination slug/id; empty when the visitor typed a custom destination. */
   destinationId: string;
+  /** Manually entered destination; never a listed destination slug or id. */
+  customDestination: string;
   packageId: string;
+  /** Captured by the public Website; preserved across CRM edits. */
+  departureCityId: string;
   submittedAt: string;
   status: EnquiryStatus;
   /** Submitted form fields, labelled as on the website form for this enquiry type. */
@@ -207,7 +212,10 @@ export interface Review {
   rating: number;
   title: string;
   text: string;
+  /** Listed destination slug; empty when the traveller entered a custom destination. */
   destinationId: string;
+  /** Manually entered destination; never a listed destination slug or id. */
+  customDestination: string;
   images: string[];
   createdAt: string;
   status: ReviewStatus;

@@ -46,5 +46,6 @@ VITE_API_BASE_URL=http://localhost:5000/api
   never substitutes its local demo data for Destinations, Packages or Departure Cities.
 - Every managed image is served from Cloudflare R2 through the backend media API. The CRM keeps
   no local image files and never stores images in Firestore or browser storage; uploads must go
-  through the secure backend R2 upload flow.
-
+  through the secure backend R2 upload flow. Image fields (destination, package, departure city
+  and SEO images, and the package gallery) can upload straight from the device: the file goes to
+  R2 under its folder, joins the Media Library, and the record stores only its media key.

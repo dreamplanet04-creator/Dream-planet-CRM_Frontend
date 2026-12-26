@@ -8,6 +8,7 @@ import {
   useFormSettingsCatalog,
   usePackagesCatalog,
   usePaymentsCatalog,
+  useSettingsCatalog,
 } from "@/lib/crm/catalog";
 import { createSeed } from "@/lib/crm/seed";
 import type { City, Destination, Enquiry, TravelPackage } from "@/lib/crm/types";
@@ -289,5 +290,41 @@ describe("catalog hooks (demo mode)", () => {
       await result.current.remove("H-001");
     });
     expect(seeded()).toBeUndefined();
+  });
+
+  it("reads, saves and restores general settings without touching the network", async () => {
+    const { result } = renderHook(() => useSettingsCatalog());
+    expect(result.current.usingApi).toBe(false);
+    expect(result.current.loading).toBe(false);
+    expect(result.current.error).toBeNull();
+    const seeded = result.current.settings!;
+    expect(seeded.business.name).toBe("Dream Planet Travel Agency");
+    expect(seeded.website.headerCtaLink).toBe("/plan");
+    // Demo data resolves its SEO image to the demo R2 URL, like a fresh demo load.
+    expect(seeded.seo.image).toMatch(/^https:\/\//);
+
+    await act(async () => {
+      await result.current.save({
+        ...seeded,
+        business: { ...seeded.business, name: "Dream Planet" },
+        website: { ...seeded.website, popupEnabled: false },
+      });
+    });
+    expect(result.current.settings?.business.name).toBe("Dream Planet");
+    expect(result.current.settings?.website.popupEnabled).toBe(false);
+
+    const stored = JSON.parse(window.localStorage.getItem("dream-planet-crm:v1") ?? "{}") as {
+      settings?: { business?: { name?: string }; seo?: { image?: string } };
+    };
+    expect(stored.settings?.business?.name).toBe("Dream Planet");
+    // Browser storage never carries R2 image URLs, even for the SEO image.
+    expect(stored.settings?.seo?.image).toBe("");
+
+    await act(async () => {
+      await result.current.restoreDefaults();
+    });
+    expect(result.current.settings?.business.name).toBe("Dream Planet Travel Agency");
+    expect(result.current.settings?.website.popupEnabled).toBe(true);
+    expect(result.current.settings?.seo.image).toMatch(/^https:\/\//);
   });
 });

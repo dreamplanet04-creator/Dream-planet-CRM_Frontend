@@ -28,8 +28,8 @@ import {
 } from "@/components/ui/sidebar";
 import { errorMessage } from "@/lib/crm/api-client";
 import { isFirebaseAuthEnabled, signOut, useSession } from "@/lib/crm/auth";
+import { useEnquiriesCatalog, useReviewsCatalog } from "@/lib/crm/catalog";
 import { useMediaLibrary } from "@/lib/crm/media";
-import { useDb } from "@/lib/crm/store";
 
 import { navGroups } from "./nav";
 import { RemoteImage } from "./ui";
@@ -38,7 +38,8 @@ export function AppSidebar() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebar();
-  const db = useDb();
+  const enquiries = useEnquiriesCatalog();
+  const reviews = useReviewsCatalog();
   const session = useSession();
   const live = isFirebaseAuthEnabled();
   const media = useMediaLibrary();
@@ -60,10 +61,14 @@ export function AppSidebar() {
     })();
   };
 
-  const newEnquiries = db.enquiries.filter((e) => e.status === "New").length;
-  const pendingReviews = db.reviews.filter((r) => r.status === "pending").length;
-  const badge = (to: string) =>
-    to === "/enquiries" ? newEnquiries : to === "/reviews" ? pendingReviews : 0;
+  // Badge counts come from the shared catalogs, the same data the list screens
+  // read: live API records when Firebase is configured, the demo store otherwise.
+  // Both catalogs stay empty until their read settles, so a badge never shows a
+  // stale or demo figure while the API is loading or after a failed request.
+  const badges: Record<string, number> = {
+    "/enquiries": enquiries.items.filter((e) => e.status === "New").length,
+    "/reviews": reviews.items.filter((r) => r.status === "pending").length,
+  };
   const initials = (session?.name ?? (live ? "Administrator" : "Demo Admin"))
     .split(" ")
     .map((w) => w[0] ?? "")
@@ -102,7 +107,7 @@ export function AppSidebar() {
               <SidebarMenu>
                 {group.items.map((item) => {
                   const active = pathname === item.to || pathname.startsWith(`${item.to}/`);
-                  const count = badge(item.to);
+                  const count = badges[item.to] ?? 0;
                   return (
                     <SidebarMenuItem key={item.to}>
                       <SidebarMenuButton

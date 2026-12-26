@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -30,7 +30,9 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { CatalogErrorState, CatalogLoading } from "./catalog-status";
-import { GalleryField, ImageField } from "./editors";
+import { ConvertEnquiryDialog } from "./enquiry-convert-dialog";
+import { EnquiryDetailsSheet } from "./enquiry-details";
+import { GalleryField, ImageField, PhotoUploadField } from "./editors";
 import { ConfirmDialog, Field, PageHeader, SearchInput, StatusBadge, publishTone } from "./ui";
 import { errorMessage, fieldErrors } from "@/lib/crm/api-client";
 import {
@@ -41,10 +43,10 @@ import {
   usePackagesCatalog,
   useReviewsCatalog,
 } from "@/lib/crm/catalog";
-import { nowIso, uid } from "@/lib/crm/format";
-import { createSeed } from "@/lib/crm/seed";
-import { saveDb, useDb } from "@/lib/crm/store";
+import { formatDate, nowIso, uid } from "@/lib/crm/format";
+import { mergeSearch } from "@/lib/crm/head";
 import { ENQUIRY_STATUSES, ENQUIRY_TYPES, REVIEW_STATUSES } from "@/lib/crm/types";
+import type { ListSearch } from "@/lib/crm/list-search";
 import type {
   City,
   Destination,
@@ -55,27 +57,76 @@ import type {
   TravelPackage,
 } from "@/lib/crm/types";
 
-export function PackagesManager({ packageId }: { packageId?: string } = {}) {
+/**
+ * List screens keep their search text, filters and open record in the URL, so
+ * dashboard cards, sidebar badges and global search can deep link straight into
+ * a filtered view or an open record. Managers can also be rendered on their own,
+ * so the same state falls back to component state when nothing is wired up.
+ */
+export interface ListSearchProps {
+  search?: ListSearch | undefined;
+  setSearch?: ((patch: ListSearch) => void) | undefined;
+}
+
+function useListSearch({ search, setSearch }: ListSearchProps) {
+  const [local, setLocal] = useState<ListSearch>({});
+  const set = useCallback(
+    (patch: ListSearch) => {
+      if (setSearch) setSearch(patch);
+      else setLocal((prev) => mergeSearch(prev, patch));
+    },
+    [setSearch],
+  );
+  return [search ?? local, set] as const;
+}
+
+/** Resolves a `view` search param to the record it points at ("new" opens a blank editor). */
+function viewing<T>(view: string | undefined, items: T[], matches: (item: T) => boolean): T | null {
+  if (!view || view === "new") return null;
+  return items.find(matches) ?? null;
+}
+
+export function PackagesManager({
+  packageId,
+  search: searchParam,
+  setSearch: setSearchParam,
+}: { packageId?: string } & ListSearchProps = {}) {
   const packages = usePackagesCatalog();
   const destinations = useDestinationsCatalog();
   const cities = useCitiesCatalog();
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("all");
-  const [editing, setEditing] = useState<TravelPackage | "new" | null>(null);
+  const [search, setSearch] = useListSearch({ search: searchParam, setSearch: setSearchParam });
+  const query = search.q ?? "";
+  const status = search.status ?? "all";
+  const editing: TravelPackage | "new" | null =
+    search.view === "new"
+      ? "new"
+      : viewing(search.view, packages.items, (p) => p.id === search.view || p.slug === search.view);
+  const setEditing = useCallback(
+    (next: TravelPackage | "new" | null) =>
+      setSearch({ view: next === null ? undefined : next === "new" ? "new" : next.id }),
+    [setSearch],
+  );
   const [deleting, setDeleting] = useState<TravelPackage | null>(null);
   const [openedId, setOpenedId] = useState<string | null>(null);
 
-  // `/packages/$id` opens the editor for that package as soon as the catalog has it,
-  // matching either the API id or the slug used in public URLs.
+  // `/packages/$id` and `/packages/new` open the editor for that package as soon as
+  // the catalog has it, matching either the API id or the slug used in public URLs.
   useEffect(() => {
-    if (!packageId || openedId === packageId || packages.loading) return;
+    if (!packageId || openedId === packageId) return;
+    if (packageId === "new") {
+      setOpenedId(packageId);
+      setEditing("new");
+      return;
+    }
+    if (packages.loading) return;
     const match = packages.items.find((p) => p.id === packageId || p.slug === packageId);
     if (!match) return;
     setOpenedId(packageId);
     setEditing(match);
-  }, [packageId, openedId, packages.items, packages.loading]);
+  }, [packageId, openedId, packages.items, packages.loading, setEditing]);
   const missingId =
     packageId &&
+    packageId !== "new" &&
     openedId !== packageId &&
     !packages.loading &&
     !packages.error &&
@@ -103,12 +154,19 @@ export function PackagesManager({ packageId }: { packageId?: string } = {}) {
           role="alert"
           className="mb-4 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive"
         >
-          No package matches “{missingId}”. It may have been deleted.
+          No package matches â€œ{missingId}â€. It may have been deleted.
         </p>
       ) : null}
       <div className="mb-4 flex flex-wrap gap-2">
-        <SearchInput value={query} onChange={setQuery} placeholder="Search packages" />
-        <Select value={status} onValueChange={setStatus}>
+        <SearchInput
+          value={query}
+          onChange={(value) => setSearch({ q: value })}
+          placeholder="Search packages"
+        />
+        <Select
+          value={status}
+          onValueChange={(value) => setSearch({ status: value === "all" ? undefined : value })}
+        >
           <SelectTrigger aria-label="Package status" className="w-44">
             <SelectValue />
           </SelectTrigger>
@@ -148,7 +206,7 @@ export function PackagesManager({ packageId }: { packageId?: string } = {}) {
                       {p.title}
                       <p className="text-xs text-muted-foreground">{p.category}</p>
                     </TableCell>
-                    <TableCell>{destination?.name ?? "—"}</TableCell>
+                    <TableCell>{destination?.name ?? "â€”"}</TableCell>
                     <TableCell>
                       {p.days}D / {p.nights}N
                     </TableCell>
@@ -387,17 +445,26 @@ function PackageEditor({
             label="Main image"
             className="sm:col-span-2"
             hint={
-              usingApi ? "Required by the API. Pick an image from the media library." : undefined
+              usingApi
+                ? "Required by the API. Pick an image from the media library or upload one from your device."
+                : undefined
             }
           >
             <ImageField
               value={record.image}
               alt={record.title || "Package"}
+              folder="packages"
+              usingApi={usingApi}
               onChange={(image) => patch({ image })}
             />
           </Field>
           <Field label="Gallery" className="sm:col-span-2">
-            <GalleryField value={record.gallery} onChange={(gallery) => patch({ gallery })} />
+            <GalleryField
+              value={record.gallery}
+              onChange={(gallery) => patch({ gallery })}
+              folder="packages"
+              usingApi={usingApi}
+            />
           </Field>
           <Field label="Summary" className="sm:col-span-2">
             <Textarea value={record.summary} onChange={(e) => patch({ summary: e.target.value })} />
@@ -458,7 +525,7 @@ function PackageEditor({
             Cancel
           </Button>
           <Button onClick={() => void save()} disabled={saving}>
-            {saving ? "Saving…" : initial ? "Save package" : "Add package"}
+            {saving ? "Savingâ€¦" : initial ? "Save package" : "Add package"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -466,23 +533,47 @@ function PackageEditor({
   );
 }
 
-export function EnquiriesManager() {
-  const db = useDb();
+export function EnquiriesManager({
+  search: searchParam,
+  setSearch: setSearchParam,
+}: ListSearchProps = {}) {
   const enquiries = useEnquiriesCatalog();
   const destinations = useDestinationsCatalog();
   const packages = usePackagesCatalog();
+  const cities = useCitiesCatalog();
   // Conversion writes a confirmed client for the enquiry, so it needs that catalog.
   const clients = useConfirmedClientsCatalog();
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("all");
-  const [editing, setEditing] = useState<Enquiry | "new" | null>(null);
+  const [search, setSearch] = useListSearch({ search: searchParam, setSearch: setSearchParam });
+  const query = search.q ?? "";
+  const status = search.status ?? "all";
+  const editing: Enquiry | "new" | null =
+    search.view === "new"
+      ? "new"
+      : viewing(search.view, enquiries.items, (e) => e.id === search.view);
+  const setEditing = (next: Enquiry | "new" | null) =>
+    setSearch({ view: next === null ? undefined : next === "new" ? "new" : next.id });
   const [deleting, setDeleting] = useState<Enquiry | null>(null);
+  // The read-only details drawer follows the live enquiry, so a status change or
+  // conversion refresh is reflected without reopening it.
+  const [detailsId, setDetailsId] = useState<string | null>(null);
+  const details = detailsId ? (enquiries.items.find((e) => e.id === detailsId) ?? null) : null;
   const filtered = enquiries.items.filter(
     (e) =>
       `${e.name} ${e.phone} ${e.email}`.toLowerCase().includes(query.toLowerCase()) &&
       (status === "all" || e.status === status),
   );
-  const convert = (e: Enquiry) => {
+  const updateStatus = (enquiry: Enquiry, next: EnquiryStatus) => {
+    void enquiries.setStatus(enquiry.id, next).catch((error) => {
+      toast.error(`Couldn't update ${enquiry.name}`, {
+        description: errorMessage(error),
+      });
+    });
+  };
+  const [convertTarget, setConvertTarget] = useState<{
+    enquiry: Enquiry;
+    travelPackage: TravelPackage;
+  } | null>(null);
+  const startConvert = (e: Enquiry) => {
     const phone = e.phone.trim();
     const duplicate = phone
       ? clients.items.find((existing) => existing.phone.trim() === phone)
@@ -493,7 +584,6 @@ export function EnquiriesManager() {
       });
       return;
     }
-    const destination = destinations.items.find((d) => d.id === e.destinationId);
     const pkg = packages.items.find((p) => p.id === e.packageId || p.slug === e.packageId);
     if (!pkg) {
       // Every confirmed client carries a package: its price becomes the booking total
@@ -503,47 +593,58 @@ export function EnquiriesManager() {
       });
       return;
     }
+    // Confirmed clients require real travel dates, so the admin confirms them
+    // before the booking record is created.
+    setConvertTarget({ enquiry: e, travelPackage: pkg });
+  };
+  const performConvert = async (dates: { startDate: string; endDate: string }) => {
+    const target = convertTarget;
+    if (!target) return;
+    const { enquiry: e, travelPackage: pkg } = target;
+    const phone = e.phone.trim();
+    const destination = destinations.items.find((d) => d.id === e.destinationId);
     // The confirmed client is written before the enquiry changes status: if the API
     // rejects the client, the enquiry stays un-converted instead of losing its lead.
-    void (async () => {
-      try {
-        await clients.create({
-          id: "",
-          fullName: e.name,
-          phone,
-          email: e.email,
-          address: "",
-          travellers: 1,
-          emergencyContact: "",
-          packageId: pkg.slug || pkg.id,
-          packageName: pkg.title,
-          destination: destination?.name ?? "",
-          departureCity: "",
-          startDate: "",
-          endDate: "",
-          days: pkg.days,
-          nights: pkg.nights,
-          hotel: "",
-          transport: "",
-          pickup: "",
-          inclusions: pkg.inclusions.join(", "),
-          exclusions: pkg.exclusions.join(", "),
-          specialInstructions: "",
-          notes: e.message,
-          totalAmount: pkg.price,
-          advanceReceived: 0,
-          remainingAmount: pkg.price,
-          paymentStatus: "Pending",
-          documents: [],
-        });
-        await enquiries.setStatus(e.id, "Converted");
-        toast.success(`${e.name} converted`, {
-          description: "The confirmed client is ready for payments and documents.",
-        });
-      } catch (error) {
-        toast.error(`Couldn't convert ${e.name}`, { description: errorMessage(error) });
-      }
-    })();
+    try {
+      await clients.create({
+        id: "",
+        fullName: e.name,
+        phone,
+        email: e.email,
+        address: "",
+        travellers: 1,
+        emergencyContact: "",
+        packageId: pkg.slug || pkg.id,
+        packageName: pkg.title,
+        destination: destination?.name ?? "",
+        departureCity: "",
+        startDate: dates.startDate,
+        endDate: dates.endDate,
+        days: pkg.days,
+        nights: pkg.nights,
+        hotel: "",
+        transport: "",
+        pickup: "",
+        inclusions: pkg.inclusions.join(", "),
+        exclusions: pkg.exclusions.join(", "),
+        specialInstructions: "",
+        notes: e.message,
+        totalAmount: pkg.price,
+        advanceReceived: 0,
+        remainingAmount: pkg.price,
+        paymentStatus: "Pending",
+        documents: [],
+      });
+      await enquiries.setStatus(e.id, "Converted");
+      setConvertTarget(null);
+      toast.success(`${e.name} converted`, {
+        description: "The confirmed client is ready for payments and documents.",
+      });
+    } catch (error) {
+      toast.error(`Couldn't convert ${e.name}`, { description: errorMessage(error) });
+      // The dialog stays open so the admin can fix the dates or other details.
+      throw error;
+    }
   };
   return (
     <div>
@@ -554,8 +655,15 @@ export function EnquiriesManager() {
         </Button>
       </PageHeader>
       <div className="mb-4 flex flex-wrap gap-2">
-        <SearchInput value={query} onChange={setQuery} placeholder="Search enquiries" />
-        <Select value={status} onValueChange={setStatus}>
+        <SearchInput
+          value={query}
+          onChange={(value) => setSearch({ q: value })}
+          placeholder="Search enquiries"
+        />
+        <Select
+          value={status}
+          onValueChange={(value) => setSearch({ status: value === "all" ? undefined : value })}
+        >
           <SelectTrigger aria-label="Enquiry status" className="w-44">
             <SelectValue />
           </SelectTrigger>
@@ -598,24 +706,42 @@ export function EnquiriesManager() {
                 </TableRow>
               ) : (
                 filtered.map((e) => (
-                  <TableRow key={e.id}>
+                  <TableRow
+                    key={e.id}
+                    tabIndex={0}
+                    onClick={(event) => {
+                      // Buttons and the status select keep their own click behaviour.
+                      const target = event.target as HTMLElement | null;
+                      if (
+                        target?.closest(
+                          "button, a, input, select, textarea, [role='combobox'], [data-row-action]",
+                        )
+                      ) {
+                        return;
+                      }
+                      setDetailsId(e.id);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.target !== event.currentTarget) return;
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setDetailsId(e.id);
+                      }
+                    }}
+                    title={`View enquiry details for ${e.name}`}
+                    className="cursor-pointer transition-colors hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  >
                     <TableCell className="font-semibold">
                       {e.name}
                       <p className="text-xs text-muted-foreground">{e.phone}</p>
                     </TableCell>
                     <TableCell>{e.type}</TableCell>
-                    <TableCell>
+                    <TableCell onClick={(event) => event.stopPropagation()}>
                       <Select
                         value={e.status}
-                        onValueChange={(value) => {
-                          void enquiries.setStatus(e.id, value as EnquiryStatus).catch((error) => {
-                            toast.error(`Couldn't update ${e.name}`, {
-                              description: errorMessage(error),
-                            });
-                          });
-                        }}
+                        onValueChange={(value) => updateStatus(e, value as EnquiryStatus)}
                       >
-                        <SelectTrigger className="w-36">
+                        <SelectTrigger className="w-36" aria-label={`Status for ${e.name}`}>
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -628,13 +754,13 @@ export function EnquiriesManager() {
                       </Select>
                     </TableCell>
                     <TableCell>{e.submittedAt.slice(0, 10)}</TableCell>
-                    <TableCell>
+                    <TableCell onClick={(event) => event.stopPropagation()}>
                       <div className="flex gap-1">
                         <Button variant="ghost" size="sm" onClick={() => setEditing(e)}>
                           Edit
                         </Button>
                         {e.status !== "Converted" ? (
-                          <Button variant="ghost" size="sm" onClick={() => convert(e)}>
+                          <Button variant="ghost" size="sm" onClick={() => startConvert(e)}>
                             Convert
                           </Button>
                         ) : null}
@@ -666,6 +792,36 @@ export function EnquiriesManager() {
             else await enquiries.create(record);
           }}
           onClose={() => setEditing(null)}
+        />
+      ) : null}
+      {details ? (
+        <EnquiryDetailsSheet
+          enquiry={details}
+          destinations={destinations.items}
+          packages={packages.items}
+          cities={cities.items}
+          onOpenChange={(open) => !open && setDetailsId(null)}
+          onEdit={(enquiry) => {
+            setDetailsId(null);
+            setEditing(enquiry);
+          }}
+          onDelete={(enquiry) => {
+            setDetailsId(null);
+            setDeleting(enquiry);
+          }}
+          onConvert={(enquiry) => {
+            setDetailsId(null);
+            startConvert(enquiry);
+          }}
+          onStatusChange={updateStatus}
+        />
+      ) : null}
+      {convertTarget ? (
+        <ConvertEnquiryDialog
+          enquiry={convertTarget.enquiry}
+          travelPackage={convertTarget.travelPackage}
+          onConvert={performConvert}
+          onClose={() => setConvertTarget(null)}
         />
       ) : null}
       <ConfirmDialog
@@ -703,22 +859,31 @@ function EnquiryEditor({
   onClose: () => void;
 }) {
   const [record, setRecord] = useState<Enquiry>(
-    initial ?? {
-      id: "",
-      sample: false,
-      type: "Custom trip",
-      name: "",
-      phone: "",
-      email: "",
-      destinationId: "",
-      packageId: "",
-      submittedAt: usingApi ? "" : nowIso(),
-      status: "New",
-      fields: [],
-      message: "",
-      notes: [],
-      followUpDate: "",
-    },
+    initial
+      ? {
+          ...initial,
+          // Records saved before custom destinations existed may lack these fields.
+          customDestination: initial.customDestination ?? "",
+          departureCityId: initial.departureCityId ?? "",
+        }
+      : {
+          id: "",
+          sample: false,
+          type: "Custom trip",
+          name: "",
+          phone: "",
+          email: "",
+          destinationId: "",
+          customDestination: "",
+          packageId: "",
+          departureCityId: "",
+          submittedAt: usingApi ? "" : nowIso(),
+          status: "New",
+          fields: [],
+          message: "",
+          notes: [],
+          followUpDate: "",
+        },
   );
   const [noteDraft, setNoteDraft] = useState("");
   const [error, setError] = useState("");
@@ -747,6 +912,7 @@ function EnquiryEditor({
         "phone",
         "email",
         "destinationId",
+        "customDestination",
         "packageId",
         "status",
         "message",
@@ -804,7 +970,11 @@ function EnquiryEditor({
             <Select
               value={record.destinationId || "__none"}
               onValueChange={(destinationId) =>
-                patch({ destinationId: destinationId === "__none" ? "" : destinationId })
+                patch({
+                  destinationId: destinationId === "__none" ? "" : destinationId,
+                  // A listed destination and a manual one are mutually exclusive.
+                  customDestination: "",
+                })
               }
             >
               <SelectTrigger>
@@ -819,6 +989,22 @@ function EnquiryEditor({
                 ))}
               </SelectContent>
             </Select>
+          </Field>
+          <Field
+            label="Custom destination"
+            hint="For destinations not listed above. Editing this clears the listed destination."
+          >
+            <Input
+              value={record.customDestination ?? ""}
+              onChange={(e) =>
+                patch({
+                  customDestination: e.target.value,
+                  destinationId: e.target.value.trim() ? "" : record.destinationId,
+                })
+              }
+              placeholder="e.g. Japan, Singapore, Vietnam"
+              maxLength={120}
+            />
           </Field>
           <Field label="Status">
             <Select
@@ -928,7 +1114,7 @@ function EnquiryEditor({
             Cancel
           </Button>
           <Button onClick={() => void save()} disabled={saving}>
-            {saving ? "Saving…" : initial ? "Save enquiry" : "Add enquiry"}
+            {saving ? "Savingâ€¦" : initial ? "Save enquiry" : "Add enquiry"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -942,16 +1128,27 @@ const reviewStatusLabels: Record<ReviewStatus, string> = {
   rejected: "Rejected",
 };
 
-export function ReviewsManager() {
+export function ReviewsManager({
+  search: searchParam,
+  setSearch: setSearchParam,
+}: ListSearchProps = {}) {
   const reviews = useReviewsCatalog();
   const destinations = useDestinationsCatalog();
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("all");
-  const [editing, setEditing] = useState<Review | "new" | null>(null);
+  const [search, setSearch] = useListSearch({ search: searchParam, setSearch: setSearchParam });
+  const query = search.q ?? "";
+  const status = search.status ?? "all";
+  const editing: Review | "new" | null =
+    search.view === "new"
+      ? "new"
+      : viewing(search.view, reviews.items, (r) => r.id === search.view);
+  const setEditing = (next: Review | "new" | null) =>
+    setSearch({ view: next === null ? undefined : next === "new" ? "new" : next.id });
   const [deleting, setDeleting] = useState<Review | null>(null);
   const filtered = reviews.items.filter(
     (r) =>
-      `${r.name} ${r.title} ${r.text}`.toLowerCase().includes(query.toLowerCase()) &&
+      `${r.name} ${r.title} ${r.text} ${r.customDestination ?? ""}`
+        .toLowerCase()
+        .includes(query.toLowerCase()) &&
       (status === "all" || r.status === status),
   );
   const moderate = (review: Review, next: ReviewStatus) => {
@@ -964,6 +1161,14 @@ export function ReviewsManager() {
       toast.error(`Couldn't update ${review.name}`, { description: errorMessage(error) });
     });
   };
+  const destinationName = (review: Review) => {
+    const custom = (review.customDestination ?? "").trim();
+    if (custom) return `${custom} (custom)`;
+    return (
+      destinations.items.find((destination) => destination.id === review.destinationId)?.name ??
+      (review.destinationId || "No destination")
+    );
+  };
   return (
     <div>
       <PageHeader title="Reviews" description="Moderate and feature traveller reviews.">
@@ -973,8 +1178,15 @@ export function ReviewsManager() {
         </Button>
       </PageHeader>
       <div className="mb-4 flex gap-2">
-        <SearchInput value={query} onChange={setQuery} placeholder="Search reviews" />
-        <Select value={status} onValueChange={setStatus}>
+        <SearchInput
+          value={query}
+          onChange={(value) => setSearch({ q: value })}
+          placeholder="Search reviews"
+        />
+        <Select
+          value={status}
+          onValueChange={(value) => setSearch({ status: value === "all" ? undefined : value })}
+        >
           <SelectTrigger aria-label="Review status" className="w-44">
             <SelectValue />
           </SelectTrigger>
@@ -1019,7 +1231,14 @@ export function ReviewsManager() {
                   <TableRow key={r.id}>
                     <TableCell className="font-semibold">
                       {r.name}
-                      <p className="text-xs text-muted-foreground">{r.rating}/5</p>
+                      <p className="text-xs font-normal text-muted-foreground">
+                        {r.rating}/5 · {destinationName(r)} · submitted {formatDate(r.createdAt)}
+                      </p>
+                      {r.images.length > 0 ? (
+                        <p className="text-xs font-normal text-muted-foreground">
+                          {r.images.length} photo{r.images.length === 1 ? "" : "s"}
+                        </p>
+                      ) : null}
                     </TableCell>
                     <TableCell>
                       <p className="max-w-md truncate">{r.title}</p>
@@ -1085,8 +1304,8 @@ export function ReviewsManager() {
           initial={editing === "new" ? null : editing}
           destinations={destinations.items}
           usingApi={reviews.usingApi}
-          onSubmit={async (record) => {
-            if (editing !== "new" && editing) await reviews.update(record);
+          onSubmit={async (record, options) => {
+            if (editing !== "new" && editing) await reviews.update(record, options);
             else await reviews.create(record);
           }}
           onClose={() => setEditing(null)}
@@ -1125,39 +1344,58 @@ function ReviewEditor({
   initial: Review | null;
   destinations: Destination[];
   usingApi: boolean;
-  onSubmit: (record: Review) => Promise<void>;
+  onSubmit: (record: Review, options: { includeImages: boolean }) => Promise<void>;
   onClose: () => void;
 }) {
   const [record, setRecord] = useState<Review>(
-    initial ?? {
-      id: "",
-      name: "",
-      rating: 5,
-      title: "",
-      text: "",
-      destinationId: destinations[0]?.id ?? "",
-      images: [],
-      createdAt: usingApi ? "" : nowIso(),
-      status: "pending",
-      featured: false,
-    },
+    initial
+      ? {
+          ...initial,
+          // Reviews saved before custom destinations existed may lack this field.
+          customDestination: initial.customDestination ?? "",
+        }
+      : {
+          id: "",
+          name: "",
+          rating: 5,
+          title: "",
+          text: "",
+          destinationId: destinations[0]?.id ?? "",
+          customDestination: "",
+          images: [],
+          createdAt: usingApi ? "" : nowIso(),
+          status: "pending",
+          featured: false,
+        },
   );
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  // Photos are only sent when the admin changed them, so an edit can never drop a
+  // media key the media library didn't resolve.
+  const [photosChanged, setPhotosChanged] = useState(false);
   const patch = (value: Partial<Review>) => setRecord((current) => ({ ...current, ...value }));
+  const patchPhotos = (images: string[]) => {
+    setPhotosChanged(true);
+    patch({ images });
+  };
   const save = async () => {
     if (!record.name.trim() || !record.title.trim() || !record.text.trim()) {
       setError("Name, title, and review text are required.");
       return;
     }
-    if (usingApi && !record.destinationId) {
-      setError("Choose the destination this review belongs to.");
+    const customDestination = (record.customDestination ?? "").trim();
+    if (usingApi && record.destinationId.trim() && customDestination) {
+      setError("Choose either a listed destination or a custom destination, not both.");
+      return;
+    }
+    if (usingApi && !record.destinationId.trim() && !customDestination) {
+      setError("Choose the destination this review belongs to, or enter a custom destination.");
       return;
     }
     setError("");
     setSaving(true);
     try {
-      await onSubmit(record);
+      await onSubmit(record, { includeImages: photosChanged });
       onClose();
     } catch (caught) {
       const parsed = fieldErrors(caught, [
@@ -1166,6 +1404,7 @@ function ReviewEditor({
         "title",
         "text",
         "destinationId",
+        "customDestination",
         "images",
         "status",
         "featured",
@@ -1181,7 +1420,7 @@ function ReviewEditor({
         <DialogHeader>
           <DialogTitle>{initial ? "Edit review" : "Add review"}</DialogTitle>
           <DialogDescription>
-            Traveller details, rating and moderation status.
+            Traveller details, rating, photos and moderation status.
             {usingApi ? " Changes are saved to the Dream Planet API." : ""}
           </DialogDescription>
         </DialogHeader>
@@ -1210,7 +1449,11 @@ function ReviewEditor({
             <Select
               value={record.destinationId || "__none"}
               onValueChange={(destinationId) =>
-                patch({ destinationId: destinationId === "__none" ? "" : destinationId })
+                patch({
+                  destinationId: destinationId === "__none" ? "" : destinationId,
+                  // A listed destination and a manual one are mutually exclusive.
+                  customDestination: "",
+                })
               }
             >
               <SelectTrigger>
@@ -1225,6 +1468,22 @@ function ReviewEditor({
                 ))}
               </SelectContent>
             </Select>
+          </Field>
+          <Field
+            label="Custom destination"
+            hint="For trips not listed above. Editing this clears the listed destination."
+          >
+            <Input
+              value={record.customDestination ?? ""}
+              onChange={(e) =>
+                patch({
+                  customDestination: e.target.value,
+                  destinationId: e.target.value.trim() ? "" : record.destinationId,
+                })
+              }
+              placeholder="e.g. Japan, Singapore, Vietnam"
+              maxLength={120}
+            />
           </Field>
           <Field label="Status">
             <Select
@@ -1253,15 +1512,15 @@ function ReviewEditor({
             <span className="text-sm font-medium">Featured</span>
             <Switch checked={record.featured} onCheckedChange={(featured) => patch({ featured })} />
           </div>
-          {initial && initial.images.length > 0 ? (
-            <Field
-              label="Photos"
-              className="sm:col-span-2"
-              hint="Photos attached to this review are kept as they are; this editor doesn't change them yet."
-            >
-              <p className="text-sm text-muted-foreground">{initial.images.length} attached</p>
-            </Field>
-          ) : null}
+          <Field label="Photos" className="sm:col-span-2">
+            <PhotoUploadField
+              value={record.images}
+              onChange={patchPhotos}
+              folder="reviews"
+              usingApi={usingApi}
+              inputLabel="Upload review photos"
+            />
+          </Field>
         </div>
         {error ? (
           <p role="alert" className="text-sm font-medium text-destructive">
@@ -1273,163 +1532,10 @@ function ReviewEditor({
             Cancel
           </Button>
           <Button onClick={() => void save()} disabled={saving}>
-            {saving ? "Saving…" : initial ? "Save review" : "Add review"}
+            {saving ? "Savingâ€¦" : initial ? "Save review" : "Add review"}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-export function GeneralSettingsManager() {
-  const db = useDb();
-  const [settings, setSettings] = useState(structuredClone(db.settings));
-  const [resetOpen, setResetOpen] = useState(false);
-  const save = () => saveDb((s) => ({ ...s, settings }), "General settings saved");
-  const restore = () => {
-    const original = createSeed().settings;
-    setSettings(original);
-    saveDb((s) => ({ ...s, settings: original }), "Default settings restored");
-  };
-  return (
-    <div>
-      <PageHeader
-        title="General Settings"
-        description="Manage business, website, social, popup, and SEO settings."
-      >
-        <Button variant="outline" onClick={restore}>
-          Restore defaults
-        </Button>
-        <Button onClick={save}>Save settings</Button>
-      </PageHeader>
-      <div className="grid gap-5 xl:grid-cols-2">
-        <section className="rounded-xl border border-border bg-card p-5">
-          <h2 className="font-semibold">Business information</h2>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <Field label="Business name">
-              <Input
-                value={settings.business.name}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    business: { ...settings.business, name: e.target.value },
-                  })
-                }
-              />
-            </Field>
-            <Field label="Tagline">
-              <Input
-                value={settings.business.tagline}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    business: { ...settings.business, tagline: e.target.value },
-                  })
-                }
-              />
-            </Field>
-            <Field label="Phone">
-              <Input
-                value={settings.business.phone}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    business: { ...settings.business, phone: e.target.value },
-                  })
-                }
-              />
-            </Field>
-            <Field label="Email">
-              <Input
-                value={settings.business.email}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    business: { ...settings.business, email: e.target.value },
-                  })
-                }
-              />
-            </Field>
-            <Field label="Address" className="sm:col-span-2">
-              <Textarea
-                value={settings.business.address}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    business: { ...settings.business, address: e.target.value },
-                  })
-                }
-              />
-            </Field>
-          </div>
-        </section>
-        <section className="rounded-xl border border-border bg-card p-5">
-          <h2 className="font-semibold">Social and SEO</h2>
-          <div className="mt-4 grid gap-3">
-            <Field label="Instagram">
-              <Input
-                value={settings.social.instagram}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    social: { ...settings.social, instagram: e.target.value },
-                  })
-                }
-              />
-            </Field>
-            <Field label="Facebook">
-              <Input
-                value={settings.social.facebook}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    social: { ...settings.social, facebook: e.target.value },
-                  })
-                }
-              />
-            </Field>
-            <Field label="SEO title">
-              <Input
-                value={settings.seo.title}
-                onChange={(e) =>
-                  setSettings({ ...settings, seo: { ...settings.seo, title: e.target.value } })
-                }
-              />
-            </Field>
-            <Field label="SEO description">
-              <Textarea
-                value={settings.seo.description}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    seo: { ...settings.seo, description: e.target.value },
-                  })
-                }
-              />
-            </Field>
-          </div>
-        </section>
-      </div>
-      <div className="mt-5 rounded-xl border border-destructive/30 bg-card p-5">
-        <h2 className="font-semibold text-destructive">Reset demo data</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Restores the original sample dataset and removes browser-created demo changes.
-        </p>
-        <Button variant="destructive" className="mt-4" onClick={() => setResetOpen(true)}>
-          Reset Demo Data
-        </Button>
-      </div>
-      <ConfirmDialog
-        open={resetOpen}
-        onOpenChange={setResetOpen}
-        title="Reset all demo data?"
-        description="This replaces every locally edited CRM record with the original demo dataset."
-        confirmLabel="Reset demo data"
-        onConfirm={() => {
-          saveDb(() => createSeed(), "Demo data reset");
-          setResetOpen(false);
-        }}
-      />
-    </div>
   );
 }

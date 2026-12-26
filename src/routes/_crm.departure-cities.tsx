@@ -36,7 +36,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { errorMessage, fieldErrors } from "@/lib/crm/api-client";
 import { useCitiesCatalog, usePackagesCatalog } from "@/lib/crm/catalog";
 import { nowIso, slugify } from "@/lib/crm/format";
@@ -51,7 +58,16 @@ export const Route = createFileRoute("/_crm/departure-cities")({
   component: CitiesPage,
 });
 
-const blank = (): City => ({ id: "", slug: "", name: "", code: "", landmark: "", image: "", active: true, updatedAt: "" });
+const blank = (): City => ({
+  id: "",
+  slug: "",
+  name: "",
+  code: "",
+  landmark: "",
+  image: "",
+  active: true,
+  updatedAt: "",
+});
 
 function CitiesPage() {
   const cities = useCitiesCatalog();
@@ -111,7 +127,11 @@ function CitiesPage() {
       </PageHeader>
 
       <Toolbar>
-        <SearchInput value={search.q ?? ""} onChange={(v) => set({ q: v })} placeholder="Search cities or airport codes" />
+        <SearchInput
+          value={search.q ?? ""}
+          onChange={(v) => set({ q: v })}
+          placeholder="Search cities or airport codes"
+        />
         <FilterSelect
           label="Status"
           value={search.status}
@@ -137,7 +157,11 @@ function CitiesPage() {
           <EmptyState
             icon={<PlaneTakeoff className="size-5" />}
             title={cities.items.length === 0 ? "No departure cities yet" : "No cities match"}
-            description={cities.items.length === 0 ? "Add the first city travellers can depart from." : "Try a different search or status."}
+            description={
+              cities.items.length === 0
+                ? "Add the first city travellers can depart from."
+                : "Try a different search or status."
+            }
             action={<Button onClick={() => set({ view: "new" })}>Add city</Button>}
           />
         ) : (
@@ -146,14 +170,29 @@ function CitiesPage() {
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="pl-5">
-                    <SortHead label="City" sortKey="name" sort={search.sort} onSort={(sort) => set({ sort })} />
+                    <SortHead
+                      label="City"
+                      sortKey="name"
+                      sort={search.sort}
+                      onSort={(sort) => set({ sort })}
+                    />
                   </TableHead>
                   <TableHead>
-                    <SortHead label="Airport code" sortKey="code" sort={search.sort} onSort={(sort) => set({ sort })} />
+                    <SortHead
+                      label="Airport code"
+                      sortKey="code"
+                      sort={search.sort}
+                      onSort={(sort) => set({ sort })}
+                    />
                   </TableHead>
                   <TableHead>Landmark</TableHead>
                   <TableHead>
-                    <SortHead label="Packages" sortKey="packages" sort={search.sort ?? "-packages"} onSort={(sort) => set({ sort })} />
+                    <SortHead
+                      label="Packages"
+                      sortKey="packages"
+                      sort={search.sort ?? "-packages"}
+                      onSort={(sort) => set({ sort })}
+                    />
                   </TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="w-12 pr-5" />
@@ -163,7 +202,11 @@ function CitiesPage() {
                 {page.rows.map((c) => (
                   <TableRow key={c.id}>
                     <TableCell className="pl-5">
-                      <button type="button" onClick={() => set({ view: c.id })} className="flex items-center gap-3 text-left">
+                      <button
+                        type="button"
+                        onClick={() => set({ view: c.id })}
+                        className="flex items-center gap-3 text-left"
+                      >
                         <Thumb src={c.image} alt="" />
                         <span className="min-w-0">
                           <span className="block font-semibold text-foreground">{c.name}</span>
@@ -172,12 +215,16 @@ function CitiesPage() {
                       </button>
                     </TableCell>
                     <TableCell>
-                      <span className="rounded-md bg-muted px-2 py-0.5 font-mono text-xs font-semibold">{c.code}</span>
+                      <span className="rounded-md bg-muted px-2 py-0.5 font-mono text-xs font-semibold">
+                        {c.code}
+                      </span>
                     </TableCell>
                     <TableCell className="whitespace-nowrap">{c.landmark || "—"}</TableCell>
                     <TableCell className="tabular-nums">{linked(c.id).length}</TableCell>
                     <TableCell>
-                      <StatusBadge tone={c.active ? "success" : "neutral"}>{c.active ? "Active" : "Inactive"}</StatusBadge>
+                      <StatusBadge tone={c.active ? "success" : "neutral"}>
+                        {c.active ? "Active" : "Inactive"}
+                      </StatusBadge>
                     </TableCell>
                     <TableCell className="pr-5">
                       <DropdownMenu>
@@ -194,7 +241,10 @@ function CitiesPage() {
                             <Power className="size-4" /> {c.active ? "Set inactive" : "Set active"}
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
-                          <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => askDelete(c)}>
+                          <DropdownMenuItem
+                            className="text-destructive focus:text-destructive"
+                            onSelect={() => askDelete(c)}
+                          >
                             <Trash2 className="size-4" /> Delete
                           </DropdownMenuItem>
                         </DropdownMenuContent>
@@ -204,7 +254,14 @@ function CitiesPage() {
                 ))}
               </TableBody>
             </Table>
-            <Pager current={page.current} pages={page.pages} total={page.total} noun="city" plural="cities" onPage={(p) => set({ page: p })} />
+            <Pager
+              current={page.current}
+              pages={page.pages}
+              total={page.total}
+              noun="city"
+              plural="cities"
+              onPage={(p) => set({ page: p })}
+            />
           </>
         )}
       </div>
@@ -232,7 +289,8 @@ function CitiesPage() {
           deletingPackages.length ? (
             <div className="space-y-2">
               <p className="font-medium text-destructive">
-                Warning: {deletingPackages.length} package{deletingPackages.length === 1 ? " departs" : "s depart"} from this city.
+                Warning: {deletingPackages.length} package
+                {deletingPackages.length === 1 ? " departs" : "s depart"} from this city.
               </p>
               <ul className="list-disc space-y-0.5 pl-5">
                 {deletingPackages.map((p) => (
@@ -301,11 +359,9 @@ function CityEditor({
       await onSubmit(record);
       onClose();
     } catch (caught) {
-      const parsed = fieldErrors(
-        caught,
-        ["name", "slug", "code", "landmark", "image", "active"],
-        { published: "active" },
-      );
+      const parsed = fieldErrors(caught, ["name", "slug", "code", "landmark", "image", "active"], {
+        published: "active",
+      });
       setErrors({ ...parsed.fields, form: parsed.form });
     } finally {
       setSaving(false);
@@ -354,20 +410,50 @@ function CityEditor({
             />
           </Field>
           <Field label="Airport code" htmlFor="c-code" required error={errors["code"]}>
-            <Input id="c-code" maxLength={3} className="uppercase" value={c.code} onChange={(e) => patch({ code: e.target.value })} />
+            <Input
+              id="c-code"
+              maxLength={3}
+              className="uppercase"
+              value={c.code}
+              onChange={(e) => patch({ code: e.target.value })}
+            />
           </Field>
           <Field label="Landmark" htmlFor="c-landmark" hint="Shown on the city card.">
-            <Input id="c-landmark" value={c.landmark} onChange={(e) => patch({ landmark: e.target.value })} />
+            <Input
+              id="c-landmark"
+              value={c.landmark}
+              onChange={(e) => patch({ landmark: e.target.value })}
+            />
           </Field>
-          <Field label="Image" className="sm:col-span-2">
-            <ImageField value={c.image} alt={c.name || "City"} onChange={(image) => patch({ image })} />
+          <Field
+            label="Image"
+            className="sm:col-span-2"
+            hint={
+              usingApi
+                ? "Pick from the Media Library or upload a new image from your device. Uploads go straight to Cloudflare R2 and the Media Library."
+                : undefined
+            }
+          >
+            <ImageField
+              value={c.image}
+              alt={c.name || "City"}
+              folder="destinations"
+              usingApi={usingApi}
+              onChange={(image) => patch({ image })}
+            />
           </Field>
           <div className="flex items-center justify-between gap-4 rounded-lg border border-border px-4 py-3 sm:col-span-2">
             <div>
               <p className="text-sm font-semibold">Active</p>
-              <p className="text-xs text-muted-foreground">Inactive cities are hidden from the website.</p>
+              <p className="text-xs text-muted-foreground">
+                Inactive cities are hidden from the website.
+              </p>
             </div>
-            <Switch checked={c.active} onCheckedChange={(active) => patch({ active })} aria-label="Active" />
+            <Switch
+              checked={c.active}
+              onCheckedChange={(active) => patch({ active })}
+              aria-label="Active"
+            />
           </div>
         </div>
         {errors["form"] ? (

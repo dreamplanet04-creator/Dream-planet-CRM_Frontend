@@ -31,7 +31,12 @@ const apiEnquiry = {
 };
 
 // The enquiry carries the package slug the conversion copies onto the confirmed client.
-const linkedEnquiry = { ...apiEnquiry, destinationId: "kashmir", packageId: "kashmir-delight" };
+const linkedEnquiry = {
+  ...apiEnquiry,
+  destinationId: "kashmir",
+  packageId: "kashmir-delight",
+  fields: [{ label: "Travel month", value: "March 2027" }],
+};
 
 const apiPackage = {
   slug: "kashmir-delight",
@@ -64,6 +69,16 @@ const apiDestination = {
   mood: "Paradise on earth",
   blurb: "Dal lake and gardens.",
   bestTime: "Mar – Oct",
+  published: true,
+  updatedAt: "2026-02-10T00:00:00.000Z",
+};
+
+const apiCity = {
+  slug: "mumbai",
+  name: "Mumbai",
+  code: "BOM",
+  landmark: "Gateway of India",
+  hue: 40,
   published: true,
   updatedAt: "2026-02-10T00:00:00.000Z",
 };
@@ -124,7 +139,12 @@ describe("EnquiriesManager (API mode)", () => {
    * catalogs conversion reads are already loaded when the row appears.
    */
   function mockApi(
-    options: { enquiries?: unknown[]; clients?: unknown[]; rejectClient?: boolean } = {},
+    options: {
+      enquiries?: unknown[];
+      clients?: unknown[];
+      cities?: unknown[];
+      rejectClient?: boolean;
+    } = {},
   ): Write[] {
     const writes: Write[] = [];
     fetchMock.mockImplementation(async (input, init) => {
@@ -136,6 +156,9 @@ describe("EnquiriesManager (API mode)", () => {
       if (url.endsWith("/crm/packages")) return jsonResponse({ success: true, data: [apiPackage] });
       if (url.endsWith("/crm/destinations")) {
         return jsonResponse({ success: true, data: [apiDestination] });
+      }
+      if (url.endsWith("/crm/departure-cities")) {
+        return jsonResponse({ success: true, data: options.cities ?? [] });
       }
       if (url.endsWith("/crm/confirmed-clients") && method === "GET") {
         return jsonResponse({ success: true, data: options.clients ?? [] });
@@ -315,6 +338,11 @@ describe("EnquiriesManager (API mode)", () => {
     expect(await screen.findByText("Asha Rao")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Convert" }));
+    const dialog = await screen.findByRole("dialog");
+    // The travel dates are prefilled from the enquiry's travel month and package length.
+    expect(within(dialog).getByLabelText(/Travel start date/)).toHaveValue("2027-03-01");
+    expect(within(dialog).getByLabelText(/Travel end date/)).toHaveValue("2027-03-05");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Convert to confirmed client" }));
 
     await waitFor(() =>
       expect(success).toHaveBeenCalledWith("Asha Rao converted", {
@@ -334,8 +362,8 @@ describe("EnquiriesManager (API mode)", () => {
       emergencyContact: "",
       packageId: "kashmir-delight",
       departureCity: "",
-      startDate: "",
-      endDate: "",
+      startDate: "2027-03-01",
+      endDate: "2027-03-05",
       days: 5,
       nights: 4,
       hotel: "",
@@ -352,6 +380,37 @@ describe("EnquiriesManager (API mode)", () => {
     expect(writes[1]?.body).toEqual({ status: "Converted" });
   });
 
+  it("validates the conversion travel dates before creating the client", async () => {
+    await prepareToken();
+    const writes = mockApi({ enquiries: [linkedEnquiry] });
+    const { EnquiriesManager } = await import("@/components/crm/crud-modules");
+
+    render(<EnquiriesManager />);
+    expect(await screen.findByText("Asha Rao")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Convert" }));
+    const dialog = await screen.findByRole("dialog");
+    const start = within(dialog).getByLabelText(/Travel start date/);
+    const end = within(dialog).getByLabelText(/Travel end date/);
+
+    fireEvent.change(start, { target: { value: "" } });
+    fireEvent.change(end, { target: { value: "" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Convert to confirmed client" }));
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "Choose the travel start and end dates.",
+    );
+    expect(writes).toEqual([]);
+
+    fireEvent.change(start, { target: { value: "2027-04-10" } });
+    expect(end).toHaveValue("2027-04-14");
+
+    fireEvent.change(end, { target: { value: "2027-04-01" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Convert to confirmed client" }));
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      "End date cannot be before the start date.",
+    );
+    expect(writes).toEqual([]);
+  });
+
   it("leaves the enquiry unconverted when the API rejects the confirmed client", async () => {
     await prepareToken();
     const writes = mockApi({ enquiries: [linkedEnquiry], rejectClient: true });
@@ -363,6 +422,8 @@ describe("EnquiriesManager (API mode)", () => {
     expect(await screen.findByText("Asha Rao")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Convert" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Convert to confirmed client" }));
 
     await waitFor(() =>
       expect(error).toHaveBeenCalledWith("Couldn't convert Asha Rao", {
@@ -371,5 +432,153 @@ describe("EnquiriesManager (API mode)", () => {
     );
     // Only the rejected POST went out, so the enquiry keeps its open status.
     expect(writes.map((call) => call.method)).toEqual(["POST"]);
+    // The dialog stays open with the API's message so the dates can be corrected.
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter the client's full name.");
+  });
+
+  it("opens a read-only details drawer from a row click, not the edit dialog", async () => {
+    await prepareToken();
+    mockApi({ enquiries: [linkedEnquiry] });
+    const { EnquiriesManager } = await import("@/components/crm/crud-modules");
+
+    render(<EnquiriesManager />);
+    fireEvent.click(await screen.findByText("Asha Rao"));
+
+    const sheet = await screen.findByRole("dialog");
+    expect(within(sheet).getByRole("heading", { name: "Asha Rao" })).toBeInTheDocument();
+    expect(within(sheet).queryByRole("heading", { name: "Edit enquiry" })).toBeNull();
+    expect(within(sheet).getByText("Customer information")).toBeInTheDocument();
+    expect(within(sheet).getByText("Trip information")).toBeInTheDocument();
+    expect(within(sheet).getByText("Enquiry metadata")).toBeInTheDocument();
+    expect(within(sheet).getByText("enq-001")).toBeInTheDocument();
+    // A listed destination resolves to its name; legacy records have no custom one.
+    expect(await within(sheet).findByText("Kashmir")).toBeInTheDocument();
+    expect(within(sheet).queryByText("Custom destination")).toBeNull();
+    expect(within(sheet).getByText("Looking for a March trip.")).toBeInTheDocument();
+  });
+
+  it("opens the details drawer from the keyboard", async () => {
+    await prepareToken();
+    mockApi();
+    const { EnquiriesManager } = await import("@/components/crm/crud-modules");
+
+    render(<EnquiriesManager />);
+    const row = (await screen.findByText("Asha Rao")).closest("tr") as HTMLElement;
+    expect(row).toHaveAttribute("tabindex", "0");
+
+    fireEvent.keyDown(row, { key: "Enter" });
+
+    expect(await screen.findByText("Customer information")).toBeInTheDocument();
+  });
+
+  it("shows a custom destination and every submitted field, and edits it without losing it", async () => {
+    await prepareToken();
+    const customEnquiry = {
+      ...apiEnquiry,
+      email: "",
+      destinationId: "",
+      customDestination: "Japan",
+      departureCityId: "mumbai",
+      fields: [
+        { label: "Travel month", value: "March 2027" },
+        { label: "Travellers", value: "2" },
+        { label: "Special requests", value: "Quiet room" },
+      ],
+      notes: [{ id: "note-01", text: "Called once", at: "2026-01-03T10:00:00.000Z" }],
+    };
+    const writes = mockApi({ enquiries: [customEnquiry], cities: [apiCity] });
+    const { EnquiriesManager } = await import("@/components/crm/crud-modules");
+
+    render(<EnquiriesManager />);
+    fireEvent.click(await screen.findByText("Asha Rao"));
+    const sheet = await screen.findByRole("dialog");
+
+    expect(within(sheet).getByText("Custom destination")).toBeInTheDocument();
+    expect(within(sheet).getByText("Japan")).toBeInTheDocument();
+    expect(within(sheet).queryByText("Destination")).toBeNull();
+    expect(within(sheet).getByText("March 2027")).toBeInTheDocument();
+    expect(within(sheet).getByText("2")).toBeInTheDocument();
+    expect(within(sheet).getByText("Quiet room")).toBeInTheDocument();
+    expect(await within(sheet).findByText("Mumbai")).toBeInTheDocument();
+    expect(within(sheet).getByText("Called once")).toBeInTheDocument();
+    // Optional values the visitor didn't submit are hidden, not left blank.
+    expect(within(sheet).queryByText("Email")).toBeNull();
+    expect(within(sheet).queryByText("Package")).toBeNull();
+    expect(within(sheet).queryByText("Follow-up date")).toBeNull();
+
+    fireEvent.click(within(sheet).getByRole("button", { name: "Edit" }));
+    const editor = await screen.findByRole("dialog");
+    expect(within(editor).getByRole("heading", { name: "Edit enquiry" })).toBeInTheDocument();
+    expect(within(editor).getByDisplayValue("Japan")).toBeInTheDocument();
+
+    fireEvent.click(within(editor).getByRole("button", { name: "Save enquiry" }));
+    await waitFor(() => expect(writes.some((write) => write.method === "PATCH")).toBe(true));
+    const patch = writes.find((write) => write.method === "PATCH");
+    expect(patch?.body).toMatchObject({
+      destinationId: "",
+      customDestination: "Japan",
+      fields: customEnquiry.fields,
+    });
+  });
+
+  it("does not open the details drawer from the row status control", async () => {
+    await prepareToken();
+    mockApi({ enquiries: [linkedEnquiry] });
+    const { EnquiriesManager } = await import("@/components/crm/crud-modules");
+
+    render(<EnquiriesManager />);
+    const row = (await screen.findByText("Asha Rao")).closest("tr") as HTMLElement;
+
+    fireEvent.click(within(row).getByRole("combobox", { name: "Status for Asha Rao" }));
+
+    expect(screen.queryByText("Customer information")).toBeNull();
+  });
+
+  it("does not open the details drawer from Convert", async () => {
+    await prepareToken();
+    const writes = mockApi({ enquiries: [linkedEnquiry] });
+    const { EnquiriesManager } = await import("@/components/crm/crud-modules");
+
+    render(<EnquiriesManager />);
+    const row = (await screen.findByText("Asha Rao")).closest("tr") as HTMLElement;
+
+    fireEvent.click(within(row).getByRole("button", { name: "Convert" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByRole("heading", { name: "Convert to confirmed client" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Customer information")).toBeNull();
+    // Dates must be confirmed before anything is written.
+    expect(writes).toEqual([]);
+  });
+
+  it("does not open the details drawer from Delete", async () => {
+    await prepareToken();
+    mockApi({ enquiries: [linkedEnquiry] });
+    const { EnquiriesManager } = await import("@/components/crm/crud-modules");
+
+    render(<EnquiriesManager />);
+    const row = (await screen.findByText("Asha Rao")).closest("tr") as HTMLElement;
+
+    fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+    expect(screen.queryByText("Customer information")).toBeNull();
+  });
+
+  it("closes the details drawer from its Close action", async () => {
+    await prepareToken();
+    mockApi({ enquiries: [linkedEnquiry] });
+    const { EnquiriesManager } = await import("@/components/crm/crud-modules");
+
+    render(<EnquiriesManager />);
+    fireEvent.click(await screen.findByText("Asha Rao"));
+    const sheet = await screen.findByRole("dialog");
+
+    const closeButtons = within(sheet).getAllByRole("button", { name: "Close" });
+    fireEvent.click(closeButtons[closeButtons.length - 1]!);
+
+    await waitFor(() => expect(screen.queryByText("Customer information")).toBeNull());
   });
 });
