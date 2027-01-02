@@ -6,6 +6,7 @@ import {
   formatFileSize,
   isPdfMediaRecord,
   mediaDisplayName,
+  resolveMediaRecordUrls,
   uploadMedia,
   validateMediaFile,
 } from "@/lib/crm/media";
@@ -78,5 +79,43 @@ describe("media metadata helpers", () => {
     expect(formatFileSize(512)).toBe("512 B");
     expect(formatFileSize(2048)).toBe("2 KB");
     expect(formatFileSize(5 * 1024 * 1024)).toBe("5.0 MB");
+  });
+});
+
+describe("media record URL resolution", () => {
+  const legacyRecord: ApiMediaRecord = {
+    key: "kashmir",
+    objectKey: "media/site/kashmir/kashmir.jpg",
+    url: null,
+  };
+
+  it("resolves legacy object keys from the configured public base URL", () => {
+    const records = resolveMediaRecordUrls([legacyRecord], "https://cdn.test/r2///");
+
+    expect(records[0]?.url).toBe("https://cdn.test/r2/media/site/kashmir/kashmir.jpg");
+    expect(legacyRecord.url).toBeNull();
+  });
+
+  it("preserves backend URLs and does not create URLs for unsafe object keys", () => {
+    const uploaded: ApiMediaRecord = {
+      ...legacyRecord,
+      url: "https://upload.cdn.test/kashmir.jpg",
+    };
+    const invalid: ApiMediaRecord = {
+      ...legacyRecord,
+      key: "invalid",
+      objectKey: "media/site/../private.jpg",
+    };
+
+    const records = resolveMediaRecordUrls([uploaded, invalid], "https://cdn.test");
+
+    expect(records[0]?.url).toBe(uploaded.url);
+    expect(records[1]).toBe(invalid);
+  });
+
+  it("rejects a configured public base URL with a non-HTTP protocol", () => {
+    expect(() => resolveMediaRecordUrls([legacyRecord], "javascript:alert(1)")).toThrow(
+      /http or https/,
+    );
   });
 });

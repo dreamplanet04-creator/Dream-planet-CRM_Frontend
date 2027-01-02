@@ -14,6 +14,9 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { API_BASE_URL, ApiError, apiGet, apiUpload, errorMessage } from "./api-client";
 import { setMediaUrlOverrides, type ApiMediaRecord } from "./api-catalog";
 
+const env = import.meta.env as Record<string, string | undefined>;
+const configuredR2PublicBaseUrl = (env["VITE_R2_PUBLIC_BASE_URL"] ?? "").trim();
+
 type MediaStatus = "idle" | "loading" | "ready" | "error";
 
 export interface MediaLibraryState {
@@ -34,6 +37,40 @@ function publish(next: MediaLibraryState): void {
 }
 
 /**
+ * Fills URLs omitted by older media API responses from their canonical R2 keys.
+ * URLs already supplied by the backend always take precedence.
+ */
+export function resolveMediaRecordUrls(
+  records: ApiMediaRecord[],
+  publicBaseUrl = configuredR2PublicBaseUrl,
+): ApiMediaRecord[] {
+  const rawBaseUrl = publicBaseUrl.trim();
+  if (!rawBaseUrl) return records;
+
+  const parsedBaseUrl = new URL(rawBaseUrl);
+  if (parsedBaseUrl.protocol !== "http:" && parsedBaseUrl.protocol !== "https:") {
+    throw new Error("VITE_R2_PUBLIC_BASE_URL must use http or https.");
+  }
+  const baseUrl = rawBaseUrl.replace(/\/+$/, "");
+
+  return records.map((record) => {
+    if (typeof record.url === "string" && record.url.trim()) return record;
+
+    const objectKey = record.objectKey.trim();
+    const segments = objectKey.split("/");
+    if (
+      !/^[A-Za-z0-9._/-]+$/.test(objectKey) ||
+      objectKey.startsWith("/") ||
+      segments.some((segment) => !segment || segment === "." || segment === "..")
+    ) {
+      return record;
+    }
+
+    return { ...record, url: `${baseUrl}/${objectKey}` };
+  });
+}
+
+/**
  * Fetches `/crm/media` and refreshes the media-key → R2 URL map used by catalog
  * records. Rejects when the API call fails so callers can show a clear error.
  */
@@ -43,7 +80,7 @@ export function loadMediaLibrary(): Promise<void> {
   const current = generation;
   const pending = (async () => {
     try {
-      const records = await apiGet<ApiMediaRecord[]>("/crm/media");
+      const records = resolveMediaRecordUrls(await apiGet<ApiMediaRecord[]>("/crm/media"));
       if (current !== generation) return;
       setMediaUrlOverrides(records);
       publish({ status: "ready", records, error: null });

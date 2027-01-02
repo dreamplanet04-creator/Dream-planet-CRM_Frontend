@@ -35,6 +35,7 @@ VITE_FIREBASE_AUTH_DOMAIN=...
 VITE_FIREBASE_PROJECT_ID=...
 VITE_FIREBASE_APP_ID=...
 VITE_API_BASE_URL=http://localhost:5000/api
+VITE_R2_PUBLIC_BASE_URL=https://pub-4bf089719978483b869dc61d61c00e91.r2.dev
 ```
 
 - With no `VITE_FIREBASE_*` values the CRM stays in its original **demo mode**: the local
@@ -49,3 +50,6 @@ VITE_API_BASE_URL=http://localhost:5000/api
   through the secure backend R2 upload flow. Image fields (destination, package, departure city
   and SEO images, and the package gallery) can upload straight from the device: the file goes to
   R2 under its folder, joins the Media Library, and the record stores only its media key.
+- Configure `VITE_R2_PUBLIC_BASE_URL` in the CRM hosting provider as well. Backend-provided URLs
+  take precedence; the CRM uses this public bucket base with `objectKey` only for older records
+  whose API response has no URL.
